@@ -1,0 +1,92 @@
+typedef bool (*Renderer_Initialize_Procedure)(void *egl_display, void *egl_context);
+typedef void (*Renderer_Shutdown_Procedure)(void);
+typedef bool (*Renderer_Upload_Shm_Texture_Procedure)(Renderer_Texture *texture, const void *pixels, int width, int height, int stride, u32 wayland_shm_format);
+typedef bool (*Renderer_Import_Dmabuf_Texture_Procedure)(Renderer_Texture *texture, const Wayland_Dmabuf_Buffer *buffer);
+typedef void (*Renderer_Destroy_Texture_Procedure)(Renderer_Texture *texture);
+typedef void (*Renderer_Query_Dmabuf_Formats_Procedure)(Array_Dmabuf_Format_Modifier *output_formats);
+typedef const char *(*Renderer_Get_Drm_Render_Node_Path_Procedure)(void);
+typedef void (*Renderer_Render_Scene_Procedure)(const Scene_Command_Buffer *command_buffer, int viewport_width, int viewport_height);
+
+struct renderer {
+    const char *name;
+    Renderer_Initialize_Procedure initialize;
+    Renderer_Shutdown_Procedure shutdown;
+    Renderer_Upload_Shm_Texture_Procedure upload_shm_texture;
+    Renderer_Import_Dmabuf_Texture_Procedure import_dmabuf_texture;
+    Renderer_Destroy_Texture_Procedure destroy_texture;
+    Renderer_Query_Dmabuf_Formats_Procedure query_dmabuf_formats;
+    Renderer_Get_Drm_Render_Node_Path_Procedure get_drm_render_node_path;
+    Renderer_Render_Scene_Procedure render_scene;
+};
+
+struct renderer_state {
+    const Renderer *active_renderer;
+    void *backend_data;
+};
+
+#define active_renderer (active_window_manager_context->renderer_module_state->active_renderer)
+
+bool renderer_initialize(const Renderer *renderer, void *egl_display, void *egl_context) {
+    if (renderer == NULL) return false;
+
+    active_renderer = renderer;
+
+    if (renderer->initialize != NULL && !renderer->initialize(egl_display, egl_context)) {
+        active_renderer = NULL;
+        return false;
+    }
+
+    return true;
+}
+
+void renderer_shutdown(void) {
+    if (active_renderer != NULL && active_renderer->shutdown != NULL) {
+        active_renderer->shutdown();
+    }
+
+    active_renderer = NULL;
+}
+
+bool renderer_upload_shm_texture(Renderer_Texture *texture, const void *pixels, int width, int height, int stride, u32 wayland_shm_format) {
+    if (active_renderer == NULL || active_renderer->upload_shm_texture == NULL) return false;
+
+    return active_renderer->upload_shm_texture(texture, pixels, width, height, stride, wayland_shm_format);
+}
+
+bool renderer_import_dmabuf_texture(Renderer_Texture *texture, const Wayland_Dmabuf_Buffer *buffer) {
+    if (active_renderer == NULL || active_renderer->import_dmabuf_texture == NULL) return false;
+
+    return active_renderer->import_dmabuf_texture(texture, buffer);
+}
+
+void renderer_destroy_texture(Renderer_Texture *texture) {
+    if (texture == NULL) return;
+
+    if (active_renderer != NULL && active_renderer->destroy_texture != NULL) {
+        active_renderer->destroy_texture(texture);
+    }
+
+    *texture = (Renderer_Texture) { 0 };
+}
+
+void renderer_query_dmabuf_formats(Array_Dmabuf_Format_Modifier *output_formats) {
+    if (output_formats == NULL) return;
+
+    if (active_renderer != NULL && active_renderer->query_dmabuf_formats != NULL) {
+        active_renderer->query_dmabuf_formats(output_formats);
+    }
+}
+
+const char *renderer_get_drm_render_node_path(void) {
+    if (active_renderer != NULL && active_renderer->get_drm_render_node_path != NULL) {
+        return active_renderer->get_drm_render_node_path();
+    }
+
+    return NULL;
+}
+
+void renderer_render_scene(const Scene_Command_Buffer *command_buffer, int viewport_width, int viewport_height) {
+    if (active_renderer == NULL || active_renderer->render_scene == NULL) return;
+
+    active_renderer->render_scene(command_buffer, viewport_width, viewport_height);
+}

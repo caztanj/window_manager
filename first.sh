@@ -1,0 +1,211 @@
+#!/bin/sh
+set -eu
+
+window_manager_version="0.1.0"
+version_define="-DWINDOW_MANAGER_VERSION=\"$window_manager_version\""
+compiler="${CC:-cc}"
+
+mode="debug"
+allow_nested=1
+allow_drm=1
+allow_udev=1
+
+for argument in "$@"; do
+    case "$argument" in
+        debug|release)
+            mode="$argument"
+            ;;
+        --no-nested)
+            allow_nested=0
+            ;;
+        --no-drm)
+            allow_drm=0
+            ;;
+        --no-udev)
+            allow_udev=0
+            ;;
+        *)
+            printf "Usage: %s [debug|release] [--no-nested] [--no-drm] [--no-udev]\n" "$0" >&2
+            exit 1
+            ;;
+    esac
+done
+
+case "$mode" in
+    debug)
+        output_directory="build_debug"
+        optimization_flags="-g -O0"
+        ;;
+    release)
+        output_directory="build_release"
+        optimization_flags="-O2 -DNDEBUG"
+        ;;
+esac
+
+operating_system="$(uname -s)"
+include_directories=""
+include_flags=""
+library_flags=""
+define_flags="-DWINDOW_MANAGER_NO_DEFAULT_BACKENDS"
+link_libraries="-lwayland-server -lEGL -lGLESv2 -lxkbcommon -lm -lpthread"
+extra_objects=""
+
+add_include_directory() {
+    candidate_directory="$1"
+
+    if [ -d "$candidate_directory" ]; then
+        include_directories="$include_directories $candidate_directory"
+        include_flags="$include_flags -I$candidate_directory"
+    fi
+}
+
+add_library_directory() {
+    candidate_directory="$1"
+
+    if [ -d "$candidate_directory" ]; then
+        library_flags="$library_flags -L$candidate_directory"
+    fi
+}
+
+has_header() {
+    header_path="$1"
+
+    for directory in $include_directories; do
+        if [ -f "$directory/$header_path" ]; then
+            return 0
+        fi
+    done
+
+    return 1
+}
+
+case "$operating_system" in
+    Linux)
+        add_include_directory "/usr/include"
+        add_include_directory "/usr/include/libdrm"
+        ;;
+    OpenBSD)
+        add_include_directory "/usr/local/include"
+        add_include_directory "/usr/local/include/libdrm"
+        add_include_directory "/usr/X11R6/include"
+        add_include_directory "/usr/X11R6/include/libdrm"
+        add_library_directory "/usr/local/lib"
+        add_library_directory "/usr/X11R6/lib"
+        ;;
+    FreeBSD|NetBSD|DragonFly)
+        add_include_directory "/usr/include"
+        add_include_directory "/usr/include/libdrm"
+        add_include_directory "/usr/local/include"
+        add_include_directory "/usr/local/include/libdrm"
+        add_include_directory "/usr/pkg/include"
+        add_include_directory "/usr/pkg/include/libdrm"
+        add_include_directory "/usr/X11R6/include"
+        add_include_directory "/usr/X11R6/include/libdrm"
+        add_library_directory "/usr/local/lib"
+        add_library_directory "/usr/pkg/lib"
+        add_library_directory "/usr/X11R6/lib"
+        ;;
+    *)
+        add_include_directory "/usr/include"
+        add_include_directory "/usr/local/include"
+        add_library_directory "/usr/local/lib"
+        ;;
+esac
+
+if ! command -v wayland-scanner >/dev/null 2>&1; then
+    printf "Error: wayland-scanner not found in PATH\n" >&2
+    exit 1
+fi
+
+enable_nested=0
+enable_drm=0
+enable_udev=0
+
+if [ "$allow_nested" -eq 1 ] && has_header "wayland-client.h" && has_header "wayland-egl.h"; then
+    enable_nested=1
+    define_flags="$define_flags -DWINDOW_MANAGER_ENABLE_NESTED_WAYLAND_BACKEND=1"
+    link_libraries="$link_libraries -lwayland-client -lwayland-egl"
+fi
+
+if [ "$allow_drm" -eq 1 ] && has_header "xf86drm.h" && has_header "gbm.h" && has_header "libinput.h" && has_header "libseat.h"; then
+    enable_drm=1
+    define_flags="$define_flags -DWINDOW_MANAGER_ENABLE_DRM_KMS_BACKEND=1"
+    link_libraries="$link_libraries -ldrm -lgbm -linput -lseat"
+
+    if [ "$allow_udev" -eq 1 ] && has_header "libudev.h"; then
+        enable_udev=1
+        define_flags="$define_flags -DWINDOW_MANAGER_ENABLE_UDEV=1"
+        link_libraries="$link_libraries -ludev"
+    fi
+fi
+
+if [ "$enable_nested" -eq 0 ] && [ "$enable_drm" -eq 0 ]; then
+    printf "Error: no display backend headers found for %s\n" "$operating_system" >&2
+    exit 1
+fi
+
+protocol_directory="$output_directory/protocols"
+mkdir -p "$protocol_directory"
+
+generate_protocol_file() {
+    scan_mode="$1"
+    xml_path="$2"
+    output_path="$3"
+
+    if [ ! -f "$xml_path" ]; then
+        printf "Error: missing Wayland protocol XML: %s\n" "$xml_path" >&2
+        exit 1
+    fi
+
+    if [ ! -f "$output_path" ] || [ "$xml_path" -nt "$output_path" ]; then
+        wayland-scanner "$scan_mode" "$xml_path" "$output_path"
+    fi
+}
+
+compile_protocol_object() {
+    source_path="$1"
+    object_path="$2"
+
+    if [ ! -f "$object_path" ] || [ "$source_path" -nt "$object_path" ]; then
+        # shellcheck disable=SC2086
+        "$compiler" -c "$source_path" -o "$object_path" $optimization_flags -std=c11 -Wall -Wextra
+    fi
+}
+
+generate_protocol_file "server-header" "protocols/xdg-shell.xml" "$protocol_directory/xdg-shell-server-protocol.h"
+generate_protocol_file "private-code" "protocols/xdg-shell.xml" "$protocol_directory/xdg-shell-protocol.c"
+
+generate_protocol_file "server-header" "protocols/linux-dmabuf-v1.xml" "$protocol_directory/linux-dmabuf-v1-server-protocol.h"
+generate_protocol_file "private-code" "protocols/linux-dmabuf-v1.xml" "$protocol_directory/linux-dmabuf-v1-protocol.c"
+
+generate_protocol_file "server-header" "protocols/xdg-decoration-unstable-v1.xml" "$protocol_directory/xdg-decoration-unstable-v1-server-protocol.h"
+generate_protocol_file "private-code" "protocols/xdg-decoration-unstable-v1.xml" "$protocol_directory/xdg-decoration-unstable-v1-protocol.c"
+
+compile_protocol_object "$protocol_directory/xdg-shell-protocol.c" "$protocol_directory/xdg-shell-protocol.o"
+compile_protocol_object "$protocol_directory/linux-dmabuf-v1-protocol.c" "$protocol_directory/linux-dmabuf-v1-protocol.o"
+compile_protocol_object "$protocol_directory/xdg-decoration-unstable-v1-protocol.c" "$protocol_directory/xdg-decoration-unstable-v1-protocol.o"
+
+if [ "$enable_nested" -eq 1 ]; then
+    generate_protocol_file "client-header" "protocols/xdg-shell.xml" "$protocol_directory/xdg-shell-client-protocol.h"
+
+    # shellcheck disable=SC2086
+    "$compiler" -c src/backends/nested_wayland_host.c -o "$output_directory/nested_wayland_host.o" \
+        $optimization_flags -I"$protocol_directory" $include_flags -Wall -Wextra -pedantic -std=c11
+
+    extra_objects="$extra_objects $output_directory/nested_wayland_host.o"
+fi
+
+printf "Building window_manager %s (%s, os=%s, nested=%d, drm=%d, udev=%d)\n" \
+    "$window_manager_version" "$mode" "$operating_system" "$enable_nested" "$enable_drm" "$enable_udev"
+
+# shellcheck disable=SC2086
+"$compiler" src/main.c \
+    $extra_objects \
+    "$protocol_directory/xdg-shell-protocol.o" \
+    "$protocol_directory/linux-dmabuf-v1-protocol.o" \
+    "$protocol_directory/xdg-decoration-unstable-v1-protocol.o" \
+    -o "$output_directory/window_manager" \
+    $optimization_flags "$version_define" $define_flags \
+    -I"$protocol_directory" $include_flags $library_flags \
+    -Wall -Wextra -pedantic -std=c11 \
+    $link_libraries

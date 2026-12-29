@@ -1,0 +1,221 @@
+#if defined(__linux__)
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
+#elif defined(__OpenBSD__)
+#ifndef _POSIX_C_SOURCE
+#define _POSIX_C_SOURCE 200809L
+#endif
+#ifndef _BSD_SOURCE
+#define _BSD_SOURCE
+#endif
+#elif defined(__FreeBSD__) || defined(__NetBSD__) || defined(__DragonFly__)
+#ifndef _POSIX_C_SOURCE
+#define _POSIX_C_SOURCE 200809L
+#endif
+#ifndef __BSD_VISIBLE
+#define __BSD_VISIBLE 1
+#endif
+#elif defined(__APPLE__)
+#ifndef _DARWIN_C_SOURCE
+#define _DARWIN_C_SOURCE
+#endif
+#endif
+
+#if !defined(WINDOW_MANAGER_ENABLE_NESTED_WAYLAND_BACKEND) && \
+    !defined(WINDOW_MANAGER_ENABLE_DRM_KMS_BACKEND) && \
+    !defined(WINDOW_MANAGER_NO_DEFAULT_BACKENDS)
+#if defined(__linux__) || defined(__OpenBSD__) || defined(__FreeBSD__) || defined(__NetBSD__) || defined(__DragonFly__)
+#define WINDOW_MANAGER_ENABLE_NESTED_WAYLAND_BACKEND 1
+#define WINDOW_MANAGER_ENABLE_DRM_KMS_BACKEND 1
+#if defined(__linux__) && !defined(WINDOW_MANAGER_ENABLE_UDEV)
+#define WINDOW_MANAGER_ENABLE_UDEV 1
+#endif
+#endif
+#endif
+
+#include <assert.h>
+#include <errno.h>
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define UNUSED(value) ((void)(value))
+#define UNREACHABLE   do { assert(false); abort(); } while (0)
+#define UNIMPLEMENTED do { assert(false); abort(); } while (0)
+
+#define MIN(a, b) ((a) < (b) ? (a) : (b))
+#define MAX(a, b) ((a) > (b) ? (a) : (b))
+
+#ifndef WINDOW_MANAGER_VERSION
+#define WINDOW_MANAGER_VERSION "0.1.0"
+#endif
+
+#define u8  uint8_t
+#define u16 uint16_t
+#define u32 uint32_t
+#define u64 uint64_t
+
+#define s8  int8_t
+#define s16 int16_t
+#define s32 int32_t
+#define s64 int64_t
+
+#define float32 float
+#define float64 double
+
+typedef struct window_manager_context Window_Manager_Context;
+
+typedef struct temporary_storage Temporary_Storage;
+typedef struct settings_state Settings_State;
+typedef struct wayland_state Wayland_State;
+typedef struct window_state Window_State;
+typedef struct input_state Input_State;
+typedef struct scene_state Scene_State;
+typedef struct renderer_state Renderer_State;
+typedef struct backend_state Backend_State;
+
+typedef struct renderer Renderer;
+typedef struct display_backend Display_Backend;
+typedef struct output Output;
+typedef struct managed_window Managed_Window;
+typedef struct scene_command_buffer Scene_Command_Buffer;
+typedef struct wayland_surface Wayland_Surface;
+typedef struct wayland_xdg_surface Wayland_Xdg_Surface;
+typedef struct wayland_xdg_toplevel Wayland_Xdg_Toplevel;
+typedef struct wayland_xdg_popup Wayland_Xdg_Popup;
+typedef struct wayland_dmabuf_buffer Wayland_Dmabuf_Buffer;
+
+struct window_manager_context {
+    bool should_quit;
+
+    Temporary_Storage *temporary_storage;
+    Settings_State *settings_module_state;
+    Wayland_State *wayland_module_state;
+    Window_State *window_module_state;
+    Input_State *input_module_state;
+    Scene_State *scene_module_state;
+    Renderer_State *renderer_module_state;
+    Backend_State *backend_module_state;
+};
+
+static _Thread_local Window_Manager_Context *active_window_manager_context = NULL;
+
+#define quit (active_window_manager_context->should_quit)
+
+#include "allocator.c"
+#include "array.c"
+#include "string.c"
+#include "math.c"
+#include "platform/platform.c"
+#include "file.c"
+
+#include "wm/settings.c"
+#include "wayland/wayland_types.c"
+#include "renderers/renderer.c"
+#include "backends/backend.c"
+
+#include "wm/window.c"
+#include "wm/layout.c"
+#include "wm/scene.c"
+#include "wm/input.c"
+
+#include "wayland/wayland_dmabuf.c"
+#include "wayland/wayland_compositor.c"
+#include "wayland/wayland_xdg_shell.c"
+#include "wayland/wayland_seat.c"
+#include "wayland/wayland_output.c"
+#include "wayland/wayland_server.c"
+
+#include "renderers/gles2.c"
+
+#if defined(WINDOW_MANAGER_ENABLE_NESTED_WAYLAND_BACKEND)
+#include "backends/nested_wayland.c"
+#endif
+
+#if defined(WINDOW_MANAGER_ENABLE_DRM_KMS_BACKEND)
+#include "backends/drm_kms.c"
+#endif
+
+Window_Manager_Context *window_manager_context_create_internal(void) {
+    Window_Manager_Context *context = calloc(1, sizeof(Window_Manager_Context));
+
+    if (context == NULL) return NULL;
+
+    context->temporary_storage = calloc(1, sizeof(Temporary_Storage));
+    context->settings_module_state = calloc(1, sizeof(Settings_State));
+    context->wayland_module_state  = calloc(1, sizeof(Wayland_State));
+    context->window_module_state   = calloc(1, sizeof(Window_State));
+    context->input_module_state    = calloc(1, sizeof(Input_State));
+    context->scene_module_state    = calloc(1, sizeof(Scene_State));
+    context->renderer_module_state = calloc(1, sizeof(Renderer_State));
+    context->backend_module_state  = calloc(1, sizeof(Backend_State));
+
+    if (context->temporary_storage == NULL || context->settings_module_state == NULL ||
+        context->wayland_module_state == NULL || context->window_module_state == NULL ||
+        context->input_module_state == NULL || context->scene_module_state == NULL ||
+        context->renderer_module_state == NULL || context->backend_module_state == NULL) {
+        free(context->temporary_storage);
+        free(context->settings_module_state);
+        free(context->wayland_module_state);
+        free(context->window_module_state);
+        free(context->input_module_state);
+        free(context->scene_module_state);
+        free(context->renderer_module_state);
+        free(context->backend_module_state);
+        free(context);
+        return NULL;
+    }
+
+    *context->temporary_storage = create_temporary_storage(DEFAULT_TEMPORARY_STORAGE_SIZE);
+
+    Window_Manager_Context *previous_context = active_window_manager_context;
+    active_window_manager_context            = context;
+
+    settings_initialize_defaults();
+    window_state_initialize();
+    input_state_initialize();
+    scene_state_initialize();
+    backend_state_initialize();
+
+    active_window_manager_context = previous_context;
+
+    return context;
+}
+
+void window_manager_context_destroy_internal(Window_Manager_Context *context) {
+    if (context == NULL) return;
+
+    Window_Manager_Context *previous_context      = active_window_manager_context;
+    Temporary_Storage *previous_temporary_storage = thread_temporary_storage;
+
+    active_window_manager_context = context;
+    thread_temporary_storage      = context->temporary_storage;
+
+    wayland_server_shutdown();
+    renderer_shutdown();
+    backend_shutdown();
+    input_state_shutdown();
+    window_state_shutdown();
+    scene_state_shutdown();
+    backend_state_shutdown();
+    settings_shutdown();
+
+    destroy_temporary_storage(context->temporary_storage);
+
+    free(context->temporary_storage);
+    free(context->settings_module_state);
+    free(context->wayland_module_state);
+    free(context->window_module_state);
+    free(context->input_module_state);
+    free(context->scene_module_state);
+    free(context->renderer_module_state);
+    free(context->backend_module_state);
+    free(context);
+
+    active_window_manager_context = previous_context;
+    thread_temporary_storage      = previous_temporary_storage;
+}

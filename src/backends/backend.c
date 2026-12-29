@@ -1,0 +1,161 @@
+struct output {
+    int id;
+    char name[64];
+    int width;
+    int height;
+    int refresh_millihertz;
+    float32 scale;
+    u64 last_frame_time_nanoseconds;
+    bool frame_pending;
+    bool needs_repaint;
+    bool enabled;
+    void *backend_data;
+    struct wl_global *wayland_output_global;
+};
+
+ARRAY_OF(Output *, output_pointer, Output_Pointer)
+
+typedef bool (*Backend_Initialize_Procedure)(struct wl_event_loop *event_loop);
+typedef void (*Backend_Shutdown_Procedure)(void);
+typedef void *(*Backend_Get_Egl_Display_Procedure)(void);
+typedef void *(*Backend_Get_Egl_Context_Procedure)(void);
+typedef const char *(*Backend_Get_Drm_Device_Path_Procedure)(void);
+typedef bool (*Backend_Begin_Output_Frame_Procedure)(Output *output);
+typedef bool (*Backend_End_Output_Frame_Procedure)(Output *output);
+typedef void (*Backend_Schedule_Output_Frame_Procedure)(Output *output);
+typedef bool (*Backend_Switch_Virtual_Terminal_Procedure)(int terminal_number);
+
+struct display_backend {
+    const char *name;
+    const char *label;
+    bool default_modifier_is_alt;
+    Backend_Initialize_Procedure initialize;
+    Backend_Shutdown_Procedure shutdown;
+    Backend_Get_Egl_Display_Procedure get_egl_display;
+    Backend_Get_Egl_Context_Procedure get_egl_context;
+    Backend_Get_Drm_Device_Path_Procedure get_drm_device_path;
+    Backend_Begin_Output_Frame_Procedure begin_output_frame;
+    Backend_End_Output_Frame_Procedure end_output_frame;
+    Backend_Schedule_Output_Frame_Procedure schedule_output_frame;
+    Backend_Switch_Virtual_Terminal_Procedure switch_virtual_terminal;
+};
+
+struct backend_state {
+    const Display_Backend *selected_backend;
+    Array_Output_Pointer outputs;
+    int next_output_id;
+    void *backend_data;
+};
+
+#define backend_state  (active_window_manager_context->backend_module_state)
+#define active_backend (active_window_manager_context->backend_module_state->selected_backend)
+
+void window_manager_handle_key_event(u32 time_milliseconds, u32 evdev_keycode, bool pressed);
+void window_manager_handle_pointer_motion_absolute(u32 time_milliseconds, float64 x, float64 y);
+void window_manager_handle_pointer_motion_relative(u32 time_milliseconds, float64 delta_x, float64 delta_y);
+void window_manager_handle_pointer_button(u32 time_milliseconds, u32 button_code, bool pressed);
+void window_manager_handle_pointer_axis(u32 time_milliseconds, bool horizontal, float64 delta_value);
+void window_manager_handle_output_resized(Output *output, int width, int height);
+void window_manager_handle_output_frame(Output *output);
+
+void wayland_output_advertise(Output *output);
+void wayland_output_notify_mode_changed(Output *output);
+void wayland_output_remove(Output *output);
+
+void backend_state_initialize(void) {
+    backend_state->outputs        = array_output_pointer_new();
+    backend_state->next_output_id = 1;
+}
+
+void backend_state_shutdown(void) {
+    for (int i = 0; i < backend_state->outputs.count; i++) {
+        Output *output = backend_state->outputs.data[i];
+
+        wayland_output_remove(output);
+        memory_free(default_allocator, output);
+    }
+
+    array_output_pointer_free(&backend_state->outputs);
+    backend_state->selected_backend = NULL;
+    backend_state->backend_data     = NULL;
+}
+
+Output *backend_register_output(const char *name, int width, int height, int refresh_millihertz, float32 scale, void *backend_data) {
+    Output *output = memory_allocate(default_allocator, sizeof(Output));
+
+    output->id                          = backend_state->next_output_id++;
+    output->width                       = MAX(1, width);
+    output->height                      = MAX(1, height);
+    output->refresh_millihertz          = (refresh_millihertz > 0) ? refresh_millihertz : 60000;
+    output->scale                       = (scale > 0.0f) ? scale : 1.0f;
+    output->last_frame_time_nanoseconds = platform_get_time_nanoseconds();
+    output->needs_repaint               = true;
+    output->enabled                     = true;
+    output->backend_data                = backend_data;
+
+    snprintf(output->name, sizeof(output->name), "%s", (name != NULL && name[0] != '\0') ? name : "OUTPUT-1");
+
+    array_output_pointer_add(&backend_state->outputs, output);
+
+    if (wayland_state->display != NULL) {
+        wayland_output_advertise(output);
+    }
+
+    return output;
+}
+
+Output *backend_get_primary_output(void) {
+    if (backend_state->outputs.count <= 0) return NULL;
+
+    return backend_state->outputs.data[0];
+}
+
+void backend_schedule_all_outputs(void) {
+    if (active_backend == NULL || active_backend->schedule_output_frame == NULL) return;
+
+    for (int i = 0; i < backend_state->outputs.count; i++) {
+        Output *output = backend_state->outputs.data[i];
+
+        output->needs_repaint = true;
+        active_backend->schedule_output_frame(output);
+    }
+}
+
+bool backend_initialize(const Display_Backend *backend, struct wl_event_loop *event_loop) {
+    if (backend == NULL) return false;
+
+    active_backend = backend;
+
+    if (backend->initialize != NULL && !backend->initialize(event_loop)) {
+        active_backend = NULL;
+        return false;
+    }
+
+    return true;
+}
+
+void backend_shutdown(void) {
+    if (active_backend != NULL && active_backend->shutdown != NULL) {
+        active_backend->shutdown();
+    }
+
+    active_backend = NULL;
+}
+
+void *backend_get_egl_display(void) {
+    if (active_backend == NULL || active_backend->get_egl_display == NULL) return NULL;
+
+    return active_backend->get_egl_display();
+}
+
+void *backend_get_egl_context(void) {
+    if (active_backend == NULL || active_backend->get_egl_context == NULL) return NULL;
+
+    return active_backend->get_egl_context();
+}
+
+const char *backend_get_drm_device_path(void) {
+    if (active_backend == NULL || active_backend->get_drm_device_path == NULL) return NULL;
+
+    return active_backend->get_drm_device_path();
+}
