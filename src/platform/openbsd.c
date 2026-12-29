@@ -63,3 +63,18 @@ const char *const *platform_get_default_input_device_paths(int *output_count) {
 
     return paths;
 }
+
+#include <login_cap.h>
+#include <bsd_auth.h>
+
+bool platform_authenticate_user_sync(const char *username, const char *password) {
+    if (username == NULL || username[0] == '\0' || password == NULL) return false;
+
+    char password_copy[256];
+    snprintf(password_copy, sizeof(password_copy), "%s", password);
+
+    int ok = auth_userokay((char *)username, NULL, "login", password_copy);
+    platform_secure_zero_memory(password_copy, sizeof(password_copy));
+
+    return ok != 0;
+}

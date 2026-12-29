@@ -222,6 +222,17 @@ void scene_build_for_output(Output *output, Scene_Command_Buffer *output_buffer)
 
     if (output == NULL) return;
 
+    if (lock_screen_is_locked()) {
+        lock_screen_emit_to_scene(output, output_buffer);
+
+        float32 cursor_x = 0.0f;
+        float32 cursor_y = 0.0f;
+
+        input_get_pointer_position(&cursor_x, &cursor_y);
+        scene_emit_cursor(output_buffer, cursor_x, cursor_y);
+        return;
+    }
+
     scene_push_command(output_buffer, (Scene_Command) {
         .kind  = SCENE_COMMAND_CLEAR,
         .color = settings.background_color,

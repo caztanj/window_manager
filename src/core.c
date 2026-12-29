@@ -75,6 +75,7 @@ typedef struct wayland_state Wayland_State;
 typedef struct window_state Window_State;
 typedef struct input_state Input_State;
 typedef struct scene_state Scene_State;
+typedef struct lock_state Lock_State;
 typedef struct actions_state Actions_State;
 typedef struct renderer_state Renderer_State;
 typedef struct backend_state Backend_State;
@@ -100,6 +101,7 @@ struct window_manager_context {
     Window_State *window_module_state;
     Input_State *input_module_state;
     Scene_State *scene_module_state;
+    Lock_State *lock_module_state;
     Actions_State *actions_module_state;
     Renderer_State *renderer_module_state;
     Backend_State *backend_module_state;
@@ -121,11 +123,15 @@ static _Thread_local Window_Manager_Context *active_window_manager_context = NUL
 #include "renderers/renderer.c"
 #include "backends/backend.c"
 
+bool lock_screen_is_locked(void);
+void lock_screen_emit_to_scene(Output *output, Scene_Command_Buffer *output_buffer);
+
 #include "wm/window.c"
 #include "wm/layout.c"
 #include "wm/scene.c"
 #include "wm/bar.c"
 #include "wm/actions.c"
+#include "wm/lock.c"
 #include "wm/input.c"
 
 #include "wayland/wayland_dmabuf.c"
@@ -156,6 +162,7 @@ Window_Manager_Context *window_manager_context_create_internal(void) {
     context->window_module_state   = calloc(1, sizeof(Window_State));
     context->input_module_state    = calloc(1, sizeof(Input_State));
     context->scene_module_state    = calloc(1, sizeof(Scene_State));
+    context->lock_module_state     = calloc(1, sizeof(Lock_State));
     context->actions_module_state  = calloc(1, sizeof(Actions_State));
     context->renderer_module_state = calloc(1, sizeof(Renderer_State));
     context->backend_module_state  = calloc(1, sizeof(Backend_State));
@@ -163,14 +170,15 @@ Window_Manager_Context *window_manager_context_create_internal(void) {
     if (context->temporary_storage == NULL || context->settings_module_state == NULL ||
         context->wayland_module_state == NULL || context->window_module_state == NULL ||
         context->input_module_state == NULL || context->scene_module_state == NULL ||
-        context->actions_module_state == NULL || context->renderer_module_state == NULL ||
-        context->backend_module_state == NULL) {
+        context->lock_module_state == NULL || context->actions_module_state == NULL ||
+        context->renderer_module_state == NULL || context->backend_module_state == NULL) {
         free(context->temporary_storage);
         free(context->settings_module_state);
         free(context->wayland_module_state);
         free(context->window_module_state);
         free(context->input_module_state);
         free(context->scene_module_state);
+        free(context->lock_module_state);
         free(context->actions_module_state);
         free(context->renderer_module_state);
         free(context->backend_module_state);
@@ -185,6 +193,7 @@ Window_Manager_Context *window_manager_context_create_internal(void) {
 
     settings_initialize_defaults();
     window_state_initialize();
+    lock_state_initialize();
     actions_state_initialize();
     input_state_initialize();
     scene_state_initialize();
@@ -205,6 +214,7 @@ void window_manager_context_destroy_internal(Window_Manager_Context *context) {
     thread_temporary_storage      = context->temporary_storage;
 
     wayland_server_shutdown();
+    lock_state_shutdown();
     bar_shutdown();
     renderer_shutdown();
     backend_shutdown();
@@ -223,6 +233,7 @@ void window_manager_context_destroy_internal(Window_Manager_Context *context) {
     free(context->window_module_state);
     free(context->input_module_state);
     free(context->scene_module_state);
+    free(context->lock_module_state);
     free(context->actions_module_state);
     free(context->renderer_module_state);
     free(context->backend_module_state);

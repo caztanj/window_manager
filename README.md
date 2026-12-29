@@ -18,8 +18,8 @@ Adding a future platform only requires:
 
 Requires a C11 compiler (`cc` — GCC or Clang) and `wayland-scanner`. `first.sh` automatically detects available headers and enables the `nested`, `drm`, and `udev` components accordingly.
 
-- **Linux** development headers: `wayland-server`, `wayland-client`, `wayland-egl`, `libdrm`, `gbm`, `EGL`, `GLESv2`, `libinput`, `libseat`, `libudev`, `xkbcommon`, `freetype2`, `fontconfig`.
-- **OpenBSD** packages: `wayland`, `seatd`, `libinput-openbsd`, `libxkbcommon` (and optionally `libudev-openbsd`), plus base Xenocara (`/usr/X11R6`) DRM/Mesa/EGL/GLES2/FreeType/Fontconfig headers. On OpenBSD, enable and start `seatd` (`rcctl enable seatd && rcctl start seatd`) and add your user to `_seatd` before launching with `--backend drm`.
+- **Linux** development headers: `wayland-server`, `wayland-client`, `wayland-egl`, `libdrm`, `gbm`, `EGL`, `GLESv2`, `libinput`, `libseat`, `libudev`, `xkbcommon`, `freetype2`, `fontconfig`, `pam`.
+- **OpenBSD** packages: `wayland`, `seatd`, `libinput-openbsd`, `libxkbcommon` (and optionally `libudev-openbsd`), plus base Xenocara (`/usr/X11R6`) DRM/Mesa/EGL/GLES2/FreeType/Fontconfig headers and native BSD Authentication (`<bsd_auth.h>`). On OpenBSD, enable and start `seatd` (`rcctl enable seatd && rcctl start seatd`) and add your user to `_seatd` before launching with `--backend drm`.
 - For the top bar font, install **Fira Code** (e.g. `ttf-fira-code` on Arch Linux or `fira-code` on OpenBSD). If missing, Fontconfig falls back to the system monospace font.
 
 ```sh
@@ -33,6 +33,7 @@ Optional build flags:
 - `--no-drm`: disable the DRM/KMS backend
 - `--no-udev`: build DRM/KMS using `libinput_path_create_context` instead of `libudev`
 - `--no-freetype`: disable FreeType/Fontconfig bar text rendering (uses built-in fallback glyphs)
+- `--no-pam`: disable PAM authentication on Linux/BSD
 
 Outputs `build_debug/window_manager` and `build_release/window_manager`.
 
@@ -58,6 +59,7 @@ With `--backend auto` (default), nested mode is used when `WAYLAND_DISPLAY` is s
 
 - `Mod + Return`: spawn terminal
 - `Mod + Q`: close focused window
+- `Mod + Shift + L`: lock screen (unlock with your OS login password via PAM on Linux or BSD Auth on OpenBSD)
 - `Mod + Shift + E`: quit compositor
 - `Mod + J` / `Mod + K`: focus next / previous window
 - `Mod + Shift + J` / `Mod + Shift + K`: swap focused tiled window down / up
@@ -94,7 +96,7 @@ Alt+T = spawn_terminal
 
 Modifiers: `Mod` (resolves to `Alt` when nested, `Super` on DRM/KMS), `Super`, `Ctrl`, `Alt`, `Shift`. Separate multiple shortcuts for the same action with spaces or commas, or use `none` to unbind.
 
-Available actions: `spawn_terminal`, `close_window`, `quit`, `focus_next`, `focus_previous`, `swap_next`, `swap_previous`, `promote_to_master`, `shrink_master`, `grow_master`, `toggle_floating`, `toggle_fullscreen`, `switch_workspace_1`–`switch_workspace_10`, `move_to_workspace_1`–`move_to_workspace_10`.
+Available actions: `spawn_terminal`, `close_window`, `lock_screen`, `quit`, `focus_next`, `focus_previous`, `swap_next`, `swap_previous`, `promote_to_master`, `shrink_master`, `grow_master`, `toggle_floating`, `toggle_fullscreen`, `switch_workspace_1`–`switch_workspace_10`, `move_to_workspace_1`–`move_to_workspace_10`.
 
 ## Layout
 
@@ -127,6 +129,7 @@ src/
     scene.c
     bar.c
     actions.c
+    lock.c
     input.c
   wayland/
     wayland_types.c

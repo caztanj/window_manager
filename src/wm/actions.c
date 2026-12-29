@@ -19,6 +19,7 @@ typedef enum {
     ACTION_NONE = -1,
     ACTION_SPAWN_TERMINAL = 0,
     ACTION_CLOSE_WINDOW,
+    ACTION_LOCK_SCREEN,
     ACTION_QUIT,
     ACTION_FOCUS_NEXT,
     ACTION_FOCUS_PREVIOUS,
@@ -83,6 +84,13 @@ static void action_spawn_terminal(int argument) {
 static void action_close_window(int argument) {
     UNUSED(argument);
     window_close_focused();
+}
+
+void lock_screen_lock(void);
+
+static void action_lock_screen(int argument) {
+    UNUSED(argument);
+    lock_screen_lock();
 }
 
 static void action_quit(int argument) {
@@ -150,6 +158,7 @@ static void action_move_to_workspace(int workspace_index) {
 const Action actions[ACTION_COUNT] = {
     [ACTION_SPAWN_TERMINAL]      = { ACTION_SPAWN_TERMINAL,      "spawn_terminal",      "Spawn Terminal",          action_spawn_terminal,    0 },
     [ACTION_CLOSE_WINDOW]        = { ACTION_CLOSE_WINDOW,        "close_window",        "Close Focused Window",    action_close_window,      0 },
+    [ACTION_LOCK_SCREEN]         = { ACTION_LOCK_SCREEN,         "lock_screen",         "Lock Screen",             action_lock_screen,       0 },
     [ACTION_QUIT]                = { ACTION_QUIT,                "quit",                "Quit Compositor",         action_quit,              0 },
     [ACTION_FOCUS_NEXT]          = { ACTION_FOCUS_NEXT,          "focus_next",          "Focus Next Window",       action_focus_next,        0 },
     [ACTION_FOCUS_PREVIOUS]      = { ACTION_FOCUS_PREVIOUS,      "focus_previous",      "Focus Previous Window",   action_focus_previous,    0 },
@@ -187,6 +196,7 @@ _Static_assert(sizeof(actions) / sizeof(actions[0]) == ACTION_COUNT, "actions ta
 const Keybinding default_keybindings[] = {
     { { KEYBINDING_MODIFIER_MOD,                                XKB_KEY_Return }, ACTION_SPAWN_TERMINAL      },
     { { KEYBINDING_MODIFIER_MOD,                                XKB_KEY_q      }, ACTION_CLOSE_WINDOW        },
+    { { KEYBINDING_MODIFIER_MOD | KEYBINDING_MODIFIER_SHIFT,    XKB_KEY_l      }, ACTION_LOCK_SCREEN         },
     { { KEYBINDING_MODIFIER_MOD | KEYBINDING_MODIFIER_SHIFT,    XKB_KEY_e      }, ACTION_QUIT                },
     { { KEYBINDING_MODIFIER_MOD,                                XKB_KEY_j      }, ACTION_FOCUS_NEXT          },
     { { KEYBINDING_MODIFIER_MOD,                                XKB_KEY_Down   }, ACTION_FOCUS_NEXT          },

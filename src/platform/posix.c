@@ -1,5 +1,6 @@
 #include <fcntl.h>
 #include <limits.h>
+#include <pwd.h>
 #include <signal.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
@@ -389,6 +390,97 @@ bool platform_spawn_client_process(const char *command, const char *wayland_sock
         _exit(127);
     }
 
+    return true;
+}
+
+void platform_secure_zero_memory(void *pointer, size_t byte_count) {
+    if (pointer == NULL || byte_count == 0) return;
+
+    volatile u8 *cursor = (volatile u8 *)pointer;
+
+    for (size_t i = 0; i < byte_count; i++) {
+        cursor[i] = 0;
+    }
+}
+
+bool platform_get_current_username(char *output, int output_capacity) {
+    if (output == NULL || output_capacity <= 0) return false;
+
+    output[0] = '\0';
+
+    struct passwd *password_entry = getpwuid(getuid());
+
+    if (password_entry != NULL && password_entry->pw_name != NULL && password_entry->pw_name[0] != '\0') {
+        int length = snprintf(output, (size_t)output_capacity, "%s", password_entry->pw_name);
+        return length > 0 && length < output_capacity;
+    }
+
+    const char *environment_user = getenv("USER");
+
+    if (environment_user != NULL && environment_user[0] != '\0') {
+        int length = snprintf(output, (size_t)output_capacity, "%s", environment_user);
+        return length > 0 && length < output_capacity;
+    }
+
+    return false;
+}
+
+bool platform_start_user_authentication(const char *password, int *output_result_file_descriptor) {
+    if (password == NULL || output_result_file_descriptor == NULL) return false;
+
+    *output_result_file_descriptor = -1;
+
+    char username[128];
+
+    if (!platform_get_current_username(username, (int)sizeof(username))) {
+        return false;
+    }
+
+    int result_pipe[2] = { -1, -1 };
+
+    if (pipe(result_pipe) != 0) {
+        return false;
+    }
+
+    posix_set_close_on_exec(result_pipe[0]);
+    posix_set_close_on_exec(result_pipe[1]);
+
+    pid_t process_id = fork();
+
+    if (process_id < 0) {
+        close(result_pipe[0]);
+        close(result_pipe[1]);
+        return false;
+    }
+
+    if (process_id == 0) {
+        close(result_pipe[0]);
+
+        sigset_t empty_mask;
+        sigemptyset(&empty_mask);
+        sigprocmask(SIG_SETMASK, &empty_mask, NULL);
+
+        signal(SIGCHLD, SIG_DFL);
+        signal(SIGINT, SIG_DFL);
+        signal(SIGTERM, SIG_DFL);
+        signal(SIGPIPE, SIG_DFL);
+
+        char password_copy[256];
+        snprintf(password_copy, sizeof(password_copy), "%s", password);
+
+        bool authenticated = platform_authenticate_user_sync(username, password_copy);
+        platform_secure_zero_memory(password_copy, sizeof(password_copy));
+
+        u8 result_byte  = authenticated ? 1 : 0;
+        ssize_t written = write(result_pipe[1], &result_byte, 1);
+        UNUSED(written);
+
+        close(result_pipe[1]);
+        _exit(0);
+    }
+
+    close(result_pipe[1]);
+    *output_result_file_descriptor = result_pipe[0];
     return true;
 }
 

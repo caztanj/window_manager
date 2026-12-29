@@ -121,8 +121,13 @@ static bool bar_resolve_font_file_path(char *output_path, int output_capacity) {
 
         if (found && FcPatternGetString(matched, FC_FAMILY, 0, &family_name) == FcResultMatch && family_name != NULL) {
             if (!bar_string_contains_case_insensitive((const char *)family_name, requested_family)) {
-                fprintf(stderr, "Note: bar font '%s' is not installed; falling back to '%s' (%s)\n",
-                        requested_family, (const char *)family_name, output_path);
+                static bool logged_fallback_warning = false;
+
+                if (!logged_fallback_warning) {
+                    fprintf(stderr, "Note: bar font '%s' is not installed; falling back to '%s' (%s)\n",
+                            requested_family, (const char *)family_name, output_path);
+                    logged_fallback_warning = true;
+                }
             }
         }
 
@@ -135,7 +140,7 @@ static bool bar_resolve_font_file_path(char *output_path, int output_capacity) {
     return found;
 }
 
-static bool bar_font_atlas_load_truetype(Bar_Font_Atlas *atlas) {
+static bool bar_font_atlas_load_truetype_with_size(Bar_Font_Atlas *atlas, int requested_pixel_size) {
     char font_path[512];
 
     if (!bar_resolve_font_file_path(font_path, (int)sizeof(font_path))) {
@@ -155,7 +160,7 @@ static bool bar_font_atlas_load_truetype(Bar_Font_Atlas *atlas) {
         return false;
     }
 
-    int target_pixel_size = clamp_integer(settings.bar_font_size, 8, 48);
+    int target_pixel_size = clamp_integer(requested_pixel_size, 8, 96);
 
     if (FT_Set_Pixel_Sizes(face, 0, (FT_UInt)target_pixel_size) != 0) {
         FT_Done_Face(face);
@@ -274,7 +279,30 @@ static bool bar_font_atlas_load_truetype(Bar_Font_Atlas *atlas) {
 }
 #endif
 
-static Bar_Font_Atlas *bar_font_atlas_ensure_loaded(void) {
+static bool bar_font_atlas_load_with_size(Bar_Font_Atlas *atlas, int pixel_size) {
+    if (atlas == NULL || atlas->initialized || active_renderer == NULL) return false;
+
+    atlas->initialized = true;
+
+#if defined(WINDOW_MANAGER_ENABLE_FREETYPE)
+    return bar_font_atlas_load_truetype_with_size(atlas, pixel_size);
+#else
+    UNUSED(pixel_size);
+    return false;
+#endif
+}
+
+static void bar_font_atlas_destroy(Bar_Font_Atlas *atlas) {
+    if (atlas == NULL) return;
+
+    if (atlas->texture.valid) {
+        renderer_destroy_texture(&atlas->texture);
+    }
+
+    memory_free(default_allocator, atlas);
+}
+
+Bar_Font_Atlas *bar_font_atlas_ensure_loaded(void) {
     if (scene_state->bar_font_atlas == NULL) {
         scene_state->bar_font_atlas = memory_allocate(default_allocator, sizeof(Bar_Font_Atlas));
     }
@@ -282,11 +310,7 @@ static Bar_Font_Atlas *bar_font_atlas_ensure_loaded(void) {
     Bar_Font_Atlas *atlas = scene_state->bar_font_atlas;
 
     if (!atlas->initialized && active_renderer != NULL) {
-        atlas->initialized = true;
-
-#if defined(WINDOW_MANAGER_ENABLE_FREETYPE)
-        bar_font_atlas_load_truetype(atlas);
-#endif
+        bar_font_atlas_load_with_size(atlas, settings.bar_font_size);
     }
 
     return atlas;
@@ -294,11 +318,7 @@ static Bar_Font_Atlas *bar_font_atlas_ensure_loaded(void) {
 
 void bar_shutdown(void) {
     if (scene_state->bar_font_atlas != NULL) {
-        if (scene_state->bar_font_atlas->texture.valid) {
-            renderer_destroy_texture(&scene_state->bar_font_atlas->texture);
-        }
-
-        memory_free(default_allocator, scene_state->bar_font_atlas);
+        bar_font_atlas_destroy(scene_state->bar_font_atlas);
         scene_state->bar_font_atlas = NULL;
     }
 
@@ -321,7 +341,7 @@ static float32 bar_get_bitmap_text_scale(int bar_height) {
     return (bar_height >= 22) ? 2.0f : 1.0f;
 }
 
-static float32 bar_measure_text_width(const Bar_Font_Atlas *atlas, const char *text, float32 bitmap_scale) {
+float32 bar_measure_text_width(const Bar_Font_Atlas *atlas, const char *text, float32 bitmap_scale) {
     if (text == NULL || text[0] == '\0') return 0.0f;
 
     if (atlas != NULL && atlas->loaded_truetype && atlas->texture.valid) {
@@ -383,12 +403,11 @@ static void bar_emit_bitmap_glyph(Scene_Command_Buffer *output_buffer, char char
     }
 }
 
-static void bar_emit_text(Scene_Command_Buffer *output_buffer, const Bar_Font_Atlas *atlas, const char *text, float32 origin_x, int bar_height, float32 bitmap_scale, Color_Rgba color) {
+void bar_emit_text_at_baseline(Scene_Command_Buffer *output_buffer, const Bar_Font_Atlas *atlas, const char *text, float32 origin_x, int baseline_y, float32 bitmap_scale, Color_Rgba color) {
     if (text == NULL || text[0] == '\0') return;
 
     if (atlas != NULL && atlas->loaded_truetype && atlas->texture.valid) {
-        int baseline_y = (bar_height + atlas->cap_height) / 2;
-        int cursor_x   = (int)(origin_x + 0.5f);
+        int cursor_x = (int)(origin_x + 0.5f);
 
         for (int i = 0; text[i] != '\0'; i++) {
             unsigned char character = (unsigned char)text[i];
@@ -421,7 +440,7 @@ static void bar_emit_text(Scene_Command_Buffer *output_buffer, const Bar_Font_At
     }
 
     float32 text_height = (float32)BAR_BITMAP_GLYPH_HEIGHT * bitmap_scale;
-    float32 text_y      = (float32)((bar_height - (int)text_height) / 2);
+    float32 text_y      = (float32)baseline_y - text_height;
     float32 cursor_x    = origin_x;
     float32 advance     = (float32)(BAR_BITMAP_GLYPH_WIDTH + BAR_BITMAP_GLYPH_GAP) * bitmap_scale;
 
@@ -429,6 +448,16 @@ static void bar_emit_text(Scene_Command_Buffer *output_buffer, const Bar_Font_At
         bar_emit_bitmap_glyph(output_buffer, text[i], cursor_x, text_y, bitmap_scale, color);
         cursor_x += advance;
     }
+}
+
+static void bar_emit_text(Scene_Command_Buffer *output_buffer, const Bar_Font_Atlas *atlas, const char *text, float32 origin_x, int bar_height, float32 bitmap_scale, Color_Rgba color) {
+    if (text == NULL || text[0] == '\0') return;
+
+    int baseline_y = (atlas != NULL && atlas->loaded_truetype && atlas->texture.valid)
+        ? ((bar_height + atlas->cap_height) / 2)
+        : ((bar_height + (int)((float32)BAR_BITMAP_GLYPH_HEIGHT * bitmap_scale)) / 2);
+
+    bar_emit_text_at_baseline(output_buffer, atlas, text, origin_x, baseline_y, bitmap_scale, color);
 }
 
 static Rectangle_Integer bar_get_workspace_slot_rectangle(int workspace_index, int bar_height) {
@@ -574,7 +603,7 @@ void bar_emit_to_scene(Output *output, Scene_Command_Buffer *output_buffer) {
 }
 
 void bar_handle_clock_timer_tick(void) {
-    if (settings.bar_height <= 0 || bar_active_workspace_has_fullscreen()) return;
+    if (!lock_screen_is_locked() && (settings.bar_height <= 0 || bar_active_workspace_has_fullscreen())) return;
 
     char clock_buffer[32];
 

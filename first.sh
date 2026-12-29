@@ -10,6 +10,7 @@ allow_nested=1
 allow_drm=1
 allow_udev=1
 allow_freetype=1
+allow_pam=1
 
 for argument in "$@"; do
     case "$argument" in
@@ -28,8 +29,11 @@ for argument in "$@"; do
         --no-freetype)
             allow_freetype=0
             ;;
+        --no-pam)
+            allow_pam=0
+            ;;
         *)
-            printf "Usage: %s [debug|release] [--no-nested] [--no-drm] [--no-udev] [--no-freetype]\n" "$0" >&2
+            printf "Usage: %s [debug|release] [--no-nested] [--no-drm] [--no-udev] [--no-freetype] [--no-pam]\n" "$0" >&2
             exit 1
             ;;
     esac
@@ -132,11 +136,18 @@ enable_nested=0
 enable_drm=0
 enable_udev=0
 enable_freetype=0
+enable_pam=0
 
 if [ "$allow_freetype" -eq 1 ] && has_header "ft2build.h" && has_header "fontconfig/fontconfig.h"; then
     enable_freetype=1
     define_flags="$define_flags -DWINDOW_MANAGER_ENABLE_FREETYPE=1"
     link_libraries="$link_libraries -lfreetype -lfontconfig"
+fi
+
+if [ "$allow_pam" -eq 1 ] && has_header "security/pam_appl.h"; then
+    enable_pam=1
+    define_flags="$define_flags -DWINDOW_MANAGER_ENABLE_PAM=1"
+    link_libraries="$link_libraries -lpam"
 fi
 
 if [ "$allow_nested" -eq 1 ] && has_header "wayland-client.h" && has_header "wayland-egl.h"; then
@@ -213,8 +224,8 @@ if [ "$enable_nested" -eq 1 ]; then
     extra_objects="$extra_objects $output_directory/nested_wayland_host.o"
 fi
 
-printf "Building window_manager %s (%s, os=%s, nested=%d, drm=%d, udev=%d, freetype=%d)\n" \
-    "$window_manager_version" "$mode" "$operating_system" "$enable_nested" "$enable_drm" "$enable_udev" "$enable_freetype"
+printf "Building window_manager %s (%s, os=%s, nested=%d, drm=%d, udev=%d, freetype=%d, pam=%d)\n" \
+    "$window_manager_version" "$mode" "$operating_system" "$enable_nested" "$enable_drm" "$enable_udev" "$enable_freetype" "$enable_pam"
 
 # shellcheck disable=SC2086
 "$compiler" src/main.c \

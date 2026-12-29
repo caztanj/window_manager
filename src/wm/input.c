@@ -44,6 +44,11 @@ void input_get_pointer_position(float32 *output_x, float32 *output_y) {
     if (output_y != NULL) *output_y = (float32)input_state->pointer_y;
 }
 
+void input_cancel_interactive_grab(void) {
+    input_state->grab_mode         = INTERACTIVE_GRAB_NONE;
+    input_state->grabbed_window_id = 0;
+}
+
 void input_begin_interactive_move(Managed_Window *window) {
     if (window == NULL || window->mode == WINDOW_MODE_FULLSCREEN) return;
 
@@ -162,11 +167,22 @@ void window_manager_handle_key_event(u32 time_milliseconds, u32 evdev_keycode, b
         xkb_keycode_t xkb_keycode = (xkb_keycode_t)(evdev_keycode + 8);
         xkb_keysym_t keysym       = xkb_state_key_get_one_sym(wayland_state->xkb_state, xkb_keycode);
 
+        if (lock_screen_is_locked()) {
+            if (pressed) {
+                lock_screen_handle_key(xkb_keycode, keysym, input_get_active_modifier_mask());
+            }
+
+            xkb_state_update_key(wayland_state->xkb_state, xkb_keycode, pressed ? XKB_KEY_DOWN : XKB_KEY_UP);
+            return;
+        }
+
         if (pressed) {
             consumed = input_handle_compositor_keybinding(xkb_keycode, keysym);
         }
 
         xkb_state_update_key(wayland_state->xkb_state, xkb_keycode, pressed ? XKB_KEY_DOWN : XKB_KEY_UP);
+    } else if (lock_screen_is_locked()) {
+        return;
     }
 
     if (consumed) {
@@ -233,6 +249,11 @@ static void input_clamp_pointer_to_output(void) {
 static void input_update_pointer_position_internal(u32 time_milliseconds) {
     input_clamp_pointer_to_output();
 
+    if (lock_screen_is_locked()) {
+        backend_schedule_all_outputs();
+        return;
+    }
+
     if (input_state->grab_mode != INTERACTIVE_GRAB_NONE) {
         Managed_Window *window = window_find_by_id(input_state->grabbed_window_id);
 
@@ -297,6 +318,7 @@ void window_manager_handle_pointer_motion_relative(u32 time_milliseconds, float6
 }
 
 void window_manager_handle_pointer_button(u32 time_milliseconds, u32 button_code, bool pressed) {
+    if (lock_screen_is_locked()) return;
     if (!pressed && input_state->grab_mode != INTERACTIVE_GRAB_NONE) {
         input_state->grab_mode         = INTERACTIVE_GRAB_NONE;
         input_state->grabbed_window_id = 0;
@@ -354,6 +376,8 @@ void window_manager_handle_pointer_button(u32 time_milliseconds, u32 button_code
 }
 
 void window_manager_handle_pointer_axis(u32 time_milliseconds, bool horizontal, float64 delta_value) {
+    if (lock_screen_is_locked()) return;
+
     wayland_seat_send_pointer_axis(time_milliseconds, horizontal, delta_value);
 }
 
