@@ -41,6 +41,7 @@ typedef struct nested_wayland_host_callbacks {
     void (*on_close)(void *user_data);
     void (*on_key)(void *user_data, uint32_t time_milliseconds, uint32_t evdev_keycode, bool pressed);
     void (*on_keyboard_leave)(void *user_data);
+    void (*on_modifiers)(void *user_data, uint32_t depressed, uint32_t latched, uint32_t locked, uint32_t group);
     void (*on_pointer_motion)(void *user_data, uint32_t time_milliseconds, double x, double y);
     void (*on_pointer_button)(void *user_data, uint32_t time_milliseconds, uint32_t button_code, bool pressed);
     void (*on_pointer_axis)(void *user_data, uint32_t time_milliseconds, bool horizontal, double delta_value);
@@ -134,13 +135,14 @@ static void host_keyboard_key(void *data, struct wl_keyboard *keyboard, uint32_t
 }
 
 static void host_keyboard_modifiers(void *data, struct wl_keyboard *keyboard, uint32_t serial, uint32_t depressed, uint32_t latched, uint32_t locked, uint32_t group) {
-    (void)data;
     (void)keyboard;
     (void)serial;
-    (void)depressed;
-    (void)latched;
-    (void)locked;
-    (void)group;
+
+    Nested_Wayland_Host *host = data;
+
+    if (host->callbacks.on_modifiers != NULL) {
+        host->callbacks.on_modifiers(host->callbacks.user_data, depressed, latched, locked, group);
+    }
 }
 
 static void host_keyboard_repeat_info(void *data, struct wl_keyboard *keyboard, int32_t rate, int32_t delay) {

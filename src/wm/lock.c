@@ -380,6 +380,12 @@ bool lock_screen_is_locked(void) {
     return lock_state != NULL && lock_state->locked;
 }
 
+bool lock_screen_is_caps_lock_active(void) {
+    if (wayland_state->xkb_state == NULL) return false;
+
+    return xkb_state_mod_name_is_active(wayland_state->xkb_state, XKB_MOD_NAME_CAPS, XKB_STATE_MODS_EFFECTIVE) > 0;
+}
+
 void lock_screen_lock(void) {
     if (lock_state->locked) return;
 
@@ -902,4 +908,13 @@ void lock_screen_emit_to_scene(Output *output, Scene_Command_Buffer *output_buff
     int status_baseline  = (int)(center_y + box_height * 0.5f + 24.0f);
 
     bar_emit_text_at_baseline(output_buffer, ui_atlas, status_message, center_x - status_width * 0.5f, status_baseline, 1.5f, status_color);
+
+    if (lock_screen_is_caps_lock_active()) {
+        const char *caps_lock_message = "Caps Lock is on";
+        float32 caps_lock_width       = bar_measure_text_width(ui_atlas, caps_lock_message, 1.5f);
+        int caps_lock_baseline        = status_baseline + 24;
+        Color_Rgba caps_lock_color    = color_rgba_from_hex_u32(0xE0AF68FF);
+
+        bar_emit_text_at_baseline(output_buffer, ui_atlas, caps_lock_message, center_x - caps_lock_width * 0.5f, caps_lock_baseline, 1.5f, caps_lock_color);
+    }
 }

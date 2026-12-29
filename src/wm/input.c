@@ -168,6 +168,8 @@ void window_manager_handle_key_event(u32 time_milliseconds, u32 evdev_keycode, b
         xkb_keysym_t keysym       = xkb_state_key_get_one_sym(wayland_state->xkb_state, xkb_keycode);
 
         if (lock_screen_is_locked()) {
+            bool caps_lock_before = lock_screen_is_caps_lock_active();
+
             if (pressed) {
                 lock_screen_handle_key_press(xkb_keycode, keysym, input_get_active_modifier_mask());
             } else {
@@ -175,6 +177,11 @@ void window_manager_handle_key_event(u32 time_milliseconds, u32 evdev_keycode, b
             }
 
             xkb_state_update_key(wayland_state->xkb_state, xkb_keycode, pressed ? XKB_KEY_DOWN : XKB_KEY_UP);
+
+            if (lock_screen_is_caps_lock_active() != caps_lock_before) {
+                backend_schedule_all_outputs();
+            }
+
             return;
         }
 
@@ -193,6 +200,19 @@ void window_manager_handle_key_event(u32 time_milliseconds, u32 evdev_keycode, b
     }
 
     wayland_seat_send_key(time_milliseconds, evdev_keycode, pressed);
+    wayland_seat_send_modifiers();
+}
+
+void window_manager_handle_host_modifiers(u32 depressed, u32 latched, u32 locked, u32 group) {
+    if (wayland_state->xkb_state == NULL) return;
+
+    xkb_state_update_mask(wayland_state->xkb_state, depressed, latched, locked, 0, 0, group);
+
+    if (lock_screen_is_locked()) {
+        backend_schedule_all_outputs();
+        return;
+    }
+
     wayland_seat_send_modifiers();
 }
 
