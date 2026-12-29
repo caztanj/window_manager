@@ -1,5 +1,5 @@
 #define DEFAULT_WORKSPACE_COUNT 9
-#define MAXIMUM_WORKSPACE_COUNT 9
+#define MAXIMUM_WORKSPACE_COUNT 20
 
 typedef enum {
     MODIFIER_CHOICE_AUTO = 0,
@@ -8,6 +8,9 @@ typedef enum {
 } Modifier_Choice;
 
 typedef struct settings {
+    int workspace_count;
+    bool clock_show_seconds;
+
     int outer_gap;
     int inner_gap;
     int border_width;
@@ -16,7 +19,6 @@ typedef struct settings {
     char bar_font[128];
     char bar_font_path[256];
     float32 master_ratio;
-    int workspace_count;
     bool focus_follows_pointer;
     Modifier_Choice modifier_choice;
     bool use_alt_modifier;
@@ -34,11 +36,40 @@ typedef struct settings {
     char terminal_command[256];
 } Settings;
 
+typedef enum {
+    SETTING_BOOLEAN,
+    SETTING_INTEGER,
+} Setting_Type;
+
+typedef struct setting_descriptor {
+    const char *key;
+    const char *label;
+    Setting_Type type;
+    size_t value_offset;
+    bool has_value;
+    bool default_boolean;
+    int default_integer;
+    int minimum_integer;
+    int maximum_integer;
+} Setting_Descriptor;
+
 struct settings_state {
     Settings settings;
 };
 
 #define settings (active_window_manager_context->settings_module_state->settings)
+
+static inline void *get_setting_value_pointer(const Setting_Descriptor *descriptor) {
+    if (descriptor == NULL || !descriptor->has_value) return NULL;
+    return (u8 *)&settings + descriptor->value_offset;
+}
+
+const Setting_Descriptor setting_descriptors[] = {
+    { "workspaces",         "Workspaces",         SETTING_INTEGER, offsetof(Settings, workspace_count),    true, false, DEFAULT_WORKSPACE_COUNT, 1, MAXIMUM_WORKSPACE_COUNT },
+    { "clock_show_seconds", "Show clock seconds", SETTING_BOOLEAN, offsetof(Settings, clock_show_seconds), true, false, 0,                       0, 0                       },
+};
+
+const int setting_descriptor_count = (int)(sizeof(setting_descriptors) / sizeof(setting_descriptors[0]));
 
 static void settings_detect_default_terminal(void) {
     const char *environment_terminal = getenv("TERMINAL");
@@ -69,6 +100,21 @@ static void settings_detect_default_terminal(void) {
     snprintf(settings.terminal_command, sizeof(settings.terminal_command), "ghostty");
 }
 
+void apply_default_settings(void) {
+    for (int i = 0; i < setting_descriptor_count; i++) {
+        const Setting_Descriptor *descriptor = &setting_descriptors[i];
+        void *value_pointer                  = get_setting_value_pointer(descriptor);
+
+        if (value_pointer == NULL) continue;
+
+        if (descriptor->type == SETTING_BOOLEAN) {
+            *(bool *)value_pointer = descriptor->default_boolean;
+        } else if (descriptor->type == SETTING_INTEGER) {
+            *(int *)value_pointer = descriptor->default_integer;
+        }
+    }
+}
+
 void settings_initialize_defaults(void) {
     settings = (Settings) {
         .outer_gap                = 8,
@@ -79,7 +125,6 @@ void settings_initialize_defaults(void) {
         .bar_font                 = "Fira Code",
         .bar_font_path            = "",
         .master_ratio             = 0.55f,
-        .workspace_count          = DEFAULT_WORKSPACE_COUNT,
         .focus_follows_pointer    = true,
         .modifier_choice          = MODIFIER_CHOICE_AUTO,
         .use_alt_modifier         = false,
@@ -96,195 +141,175 @@ void settings_initialize_defaults(void) {
         .workspace_empty_color    = color_rgba_from_hex_u32(0x3B425299),
     };
 
+    apply_default_settings();
     settings_detect_default_terminal();
 }
 
 void settings_shutdown(void) {
 }
 
-static bool parse_settings_integer(String value, int *output_value) {
-    if (value.count <= 0) return false;
-
-    char *cstring = to_cstring_with_allocator(value, temporary_allocator);
-    char *end     = NULL;
-    long parsed   = strtol(cstring, &end, 10);
-
-    if (end == cstring || *end != '\0') return false;
-
-    *output_value = (int)parsed;
-    return true;
+char *get_settings_directory_with_allocator(Allocator allocator) {
+    return platform_get_config_directory(allocator);
 }
 
-static bool parse_settings_float(String value, float32 *output_value) {
-    if (value.count <= 0) return false;
+char *get_settings_path_with_allocator(Allocator allocator) {
+    char *directory = get_settings_directory_with_allocator(temporary_allocator);
 
-    char *cstring = to_cstring_with_allocator(value, temporary_allocator);
-    char *end     = NULL;
-    float parsed  = strtof(cstring, &end);
+    if (directory == NULL) return NULL;
 
-    if (end == cstring || *end != '\0') return false;
+    int directory_length = (int)strlen(directory);
+    char *path           = memory_allocate_uninitialized(allocator, (s64)directory_length + 10);
+
+    snprintf(path, (size_t)directory_length + 10, "%s/settings", directory);
+
+    return path;
+}
+
+bool ensure_directory_exists(const char *path) {
+    if (path == NULL || path[0] == '\0') return false;
+
+    int length   = (int)strlen(path);
+    char *buffer = memory_allocate_uninitialized(temporary_allocator, (s64)length + 1);
+
+    memcpy(buffer, path, (size_t)length + 1);
+
+    for (int i = 1; i < length; i++) {
+        if (!platform_is_path_separator((u8)buffer[i])) continue;
+        if (i == 2 && buffer[1] == ':') continue;
+
+        char separator = buffer[i];
+        buffer[i]      = '\0';
+
+        if (!platform_create_directory(buffer)) return false;
+
+        buffer[i] = separator;
+    }
+
+    return platform_create_directory(buffer);
+}
+
+bool parse_strict_unsigned_integer(String text, int maximum_clamp, int *output_value) {
+    if (text.count <= 0) return false;
+
+    int parsed = 0;
+
+    for (int i = 0; i < text.count; i++) {
+        u8 byte = text.data[i];
+
+        if (byte < '0' || byte > '9') return false;
+
+        if (parsed <= maximum_clamp) {
+            parsed = parsed * 10 + (int)(byte - '0');
+        }
+    }
 
     *output_value = parsed;
+
     return true;
 }
 
-static bool parse_settings_boolean(String value, bool *output_value) {
-    if (string_equals_cstring(value, "true") || string_equals_cstring(value, "1") || string_equals_cstring(value, "yes")) {
-        *output_value = true;
-        return true;
+bool save_settings_to_path(const char *path) {
+    if (path == NULL) return false;
+
+    String content = string_new_with_capacity_and_allocator(512, temporary_allocator);
+    char line_buffer[256];
+
+    for (int i = 0; i < setting_descriptor_count; i++) {
+        const Setting_Descriptor *descriptor = &setting_descriptors[i];
+        void *value_pointer                  = get_setting_value_pointer(descriptor);
+        int formatted_length                 = 0;
+
+        if (descriptor->type == SETTING_BOOLEAN) {
+            bool value       = *(bool *)value_pointer;
+            formatted_length = snprintf(line_buffer, sizeof(line_buffer), "%s = %s\n", descriptor->key, value ? "true" : "false");
+        } else if (descriptor->type == SETTING_INTEGER) {
+            int value        = *(int *)value_pointer;
+            formatted_length = snprintf(line_buffer, sizeof(line_buffer), "%s = %d\n", descriptor->key, value);
+        }
+
+        if (formatted_length > 0) {
+            int clamped_length = MIN(formatted_length, (int)sizeof(line_buffer) - 1);
+            string_append_bytes(&content, line_buffer, clamped_length);
+        }
     }
 
-    if (string_equals_cstring(value, "false") || string_equals_cstring(value, "0") || string_equals_cstring(value, "no")) {
-        *output_value = false;
-        return true;
-    }
-
-    return false;
+    return platform_write_file_atomically(path, content.data, (s64)content.count);
 }
 
-static bool parse_settings_color(String value, Color_Rgba *output_color) {
-    if (value.count > 0 && value.data[0] == '#') {
-        value = slice(value, 1, value.count - 1);
-    }
+bool save_settings(void) {
+    char *directory = get_settings_directory_with_allocator(temporary_allocator);
 
-    if (value.count != 6 && value.count != 8) return false;
+    if (!ensure_directory_exists(directory)) return false;
 
-    char *cstring       = to_cstring_with_allocator(value, temporary_allocator);
-    char *end           = NULL;
-    unsigned long hex   = strtoul(cstring, &end, 16);
+    char *path = get_settings_path_with_allocator(temporary_allocator);
 
-    if (end == cstring || *end != '\0') return false;
-
-    if (value.count == 6) {
-        hex = (hex << 8) | 0xFFUL;
-    }
-
-    *output_color = color_rgba_from_hex_u32((u32)hex);
-    return true;
+    return save_settings_to_path(path);
 }
 
-static void settings_apply_key_value(String key, String value) {
-    int integer_value   = 0;
-    float32 float_value = 0.0f;
-    bool boolean_value  = false;
-    Color_Rgba color    = { 0 };
+void load_settings_from_path(const char *path) {
+    apply_default_settings();
 
-    if (string_equals_cstring(key, "outer_gap")) {
-        if (parse_settings_integer(value, &integer_value)) {
-            settings.outer_gap = clamp_integer(integer_value, 0, 128);
-        }
-    } else if (string_equals_cstring(key, "inner_gap")) {
-        if (parse_settings_integer(value, &integer_value)) {
-            settings.inner_gap = clamp_integer(integer_value, 0, 128);
-        }
-    } else if (string_equals_cstring(key, "border_width")) {
-        if (parse_settings_integer(value, &integer_value)) {
-            settings.border_width = clamp_integer(integer_value, 0, 32);
-        }
-    } else if (string_equals_cstring(key, "bar_height")) {
-        if (parse_settings_integer(value, &integer_value)) {
-            settings.bar_height = clamp_integer(integer_value, 0, 128);
-        }
-    } else if (string_equals_cstring(key, "bar_font_size")) {
-        if (parse_settings_integer(value, &integer_value)) {
-            settings.bar_font_size = clamp_integer(integer_value, 8, 48);
-        }
-    } else if (string_equals_cstring(key, "bar_font")) {
-        char *cstring = to_cstring_with_allocator(value, temporary_allocator);
+    if (path == NULL) return;
 
-        if (cstring[0] != '\0') {
-            snprintf(settings.bar_font, sizeof(settings.bar_font), "%s", cstring);
-        }
-    } else if (string_equals_cstring(key, "bar_font_path")) {
-        char *cstring = to_cstring_with_allocator(value, temporary_allocator);
-        snprintf(settings.bar_font_path, sizeof(settings.bar_font_path), "%s", cstring);
-    } else if (string_equals_cstring(key, "master_ratio")) {
-        if (parse_settings_float(value, &float_value)) {
-            settings.master_ratio = clamp_float32(float_value, 0.2f, 0.8f);
-        }
-    } else if (string_equals_cstring(key, "focus_follows_pointer")) {
-        if (parse_settings_boolean(value, &boolean_value)) {
-            settings.focus_follows_pointer = boolean_value;
-        }
-    } else if (string_equals_cstring(key, "modifier")) {
-        if (string_equals_cstring(value, "super")) {
-            settings.modifier_choice = MODIFIER_CHOICE_SUPER;
-        } else if (string_equals_cstring(value, "alt")) {
-            settings.modifier_choice = MODIFIER_CHOICE_ALT;
-        } else if (string_equals_cstring(value, "auto")) {
-            settings.modifier_choice = MODIFIER_CHOICE_AUTO;
-        }
-    } else if (string_equals_cstring(key, "terminal")) {
-        char *cstring = to_cstring_with_allocator(value, temporary_allocator);
+    String content = { 0 };
 
-        if (cstring[0] != '\0') {
-            snprintf(settings.terminal_command, sizeof(settings.terminal_command), "%s", cstring);
-        }
-    } else if (string_equals_cstring(key, "background_color")) {
-        if (parse_settings_color(value, &color)) {
-            settings.background_color = color;
-        }
-    } else if (string_equals_cstring(key, "focused_border_color")) {
-        if (parse_settings_color(value, &color)) {
-            settings.focused_border_color = color;
-        }
-    } else if (string_equals_cstring(key, "unfocused_border_color")) {
-        if (parse_settings_color(value, &color)) {
-            settings.unfocused_border_color = color;
-        }
-    } else if (string_equals_cstring(key, "bar_background_color")) {
-        if (parse_settings_color(value, &color)) {
-            settings.bar_background_color = color;
-        }
-    } else if (string_equals_cstring(key, "bar_border_color")) {
-        if (parse_settings_color(value, &color)) {
-            settings.bar_border_color = color;
-        }
-    } else if (string_equals_cstring(key, "bar_text_color")) {
-        if (parse_settings_color(value, &color)) {
-            settings.bar_text_color = color;
-        }
-    } else if (string_equals_cstring(key, "bar_active_text_color")) {
-        if (parse_settings_color(value, &color)) {
-            settings.bar_active_text_color = color;
-        }
-    } else if (string_equals_cstring(key, "bar_muted_text_color")) {
-        if (parse_settings_color(value, &color)) {
-            settings.bar_muted_text_color = color;
-        }
+    if (!platform_read_entire_file(path, temporary_allocator, &content) || content.count <= 0) {
+        return;
     }
-}
 
-void settings_load_from_disk(void) {
-    char *config_directory = platform_get_config_directory(temporary_allocator);
+    int position = 0;
 
-    if (config_directory == NULL) return;
+    while (position < content.count) {
+        int line_start = position;
 
-    char path_buffer[1024];
-    int path_length = snprintf(path_buffer, sizeof(path_buffer), "%s/window_manager/settings", config_directory);
+        while (position < content.count && content.data[position] != '\n') {
+            position += 1;
+        }
 
-    if (path_length <= 0 || path_length >= (int)sizeof(path_buffer)) return;
+        String raw_line = slice(content, line_start, position - line_start);
 
-    Read_Entire_File_Result file_result = read_text_file_with_allocator(string_from_constant_cstring(path_buffer), temporary_allocator);
+        if (position < content.count && content.data[position] == '\n') {
+            position += 1;
+        }
 
-    if (file_result.error) return;
+        String line = string_trim_ascii_whitespace(raw_line);
 
-    Array_String lines = split_with_allocator(file_result.content, '\n', temporary_allocator);
+        if (line.count == 0 || line.data[0] == '#') continue;
 
-    for (int i = 0; i < lines.count; i++) {
-        String trimmed = string_trim_ascii_whitespace(lines.data[i]);
-
-        if (trimmed.count == 0 || trimmed.data[0] == '#') continue;
-
-        Split_From_Left_Result pair = split_from_left(trimmed, '=');
+        Split_From_Left_Result pair = split_from_left(line, '=');
 
         if (!pair.found) continue;
 
         String key   = string_trim_ascii_whitespace(pair.left);
         String value = string_trim_ascii_whitespace(pair.right);
 
-        if (key.count == 0) continue;
+        for (int i = 0; i < setting_descriptor_count; i++) {
+            const Setting_Descriptor *descriptor = &setting_descriptors[i];
 
-        settings_apply_key_value(key, value);
+            if (!string_equals_cstring(key, descriptor->key)) continue;
+
+            void *value_pointer = get_setting_value_pointer(descriptor);
+
+            if (descriptor->type == SETTING_BOOLEAN) {
+                if (string_equals_cstring(value, "true")) {
+                    *(bool *)value_pointer = true;
+                } else if (string_equals_cstring(value, "false")) {
+                    *(bool *)value_pointer = false;
+                }
+            } else if (descriptor->type == SETTING_INTEGER) {
+                int parsed_value = 0;
+
+                if (parse_strict_unsigned_integer(value, descriptor->maximum_integer, &parsed_value)) {
+                    *(int *)value_pointer = MIN(MAX(parsed_value, descriptor->minimum_integer), descriptor->maximum_integer);
+                }
+            }
+
+            break;
+        }
     }
+}
+
+void load_settings(void) {
+    char *path = get_settings_path_with_allocator(temporary_allocator);
+    load_settings_from_path(path);
 }

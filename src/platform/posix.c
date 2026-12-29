@@ -26,7 +26,7 @@ u64 platform_get_time_milliseconds(void) {
     return platform_get_time_nanoseconds() / 1000000ULL;
 }
 
-bool platform_format_local_clock(char *output, int output_capacity) {
+bool platform_format_local_clock(char *output, int output_capacity, bool show_seconds) {
     if (output == NULL || output_capacity <= 0) return false;
 
     time_t now = time(NULL);
@@ -43,7 +43,8 @@ bool platform_format_local_clock(char *output, int output_capacity) {
         return false;
     }
 
-    size_t written = strftime(output, (size_t)output_capacity, "%H:%M", &local_time);
+    const char *format = show_seconds ? "%H:%M:%S" : "%H:%M";
+    size_t written     = strftime(output, (size_t)output_capacity, format, &local_time);
 
     if (written == 0) {
         output[0] = '\0';
@@ -53,16 +54,22 @@ bool platform_format_local_clock(char *output, int output_capacity) {
     return true;
 }
 
-char *platform_get_config_directory(Allocator allocator) {
-    const char *xdg_config_home = getenv("XDG_CONFIG_HOME");
+bool platform_is_path_separator(u8 byte) {
+    return byte == '/';
+}
 
-    if (xdg_config_home != NULL && xdg_config_home[0] != '\0') {
-        size_t length = strlen(xdg_config_home);
-        char *result  = memory_allocate_uninitialized(allocator, (s64)length + 1);
+static char *posix_build_application_subdirectory(const char *environment_variable, const char *fallback_home_prefix, const char *subdirectory_suffix, Allocator allocator) {
+    const char *base_path = getenv(environment_variable);
 
-        memcpy(result, xdg_config_home, length + 1);
+    if (base_path != NULL && base_path[0] != '\0') {
+        int base_length   = (int)strlen(base_path);
+        int suffix_length = (int)strlen(subdirectory_suffix);
+        s64 total_size    = (s64)base_length + 1 + (s64)suffix_length + 1;
+        char *buffer      = memory_allocate_uninitialized(allocator, total_size);
 
-        return result;
+        snprintf(buffer, (size_t)total_size, "%s/%s", base_path, subdirectory_suffix);
+
+        return buffer;
     }
 
     const char *home_directory = getenv("HOME");
@@ -71,15 +78,35 @@ char *platform_get_config_directory(Allocator allocator) {
         return NULL;
     }
 
-    const char *suffix   = "/.config";
-    size_t home_length   = strlen(home_directory);
-    size_t suffix_length = strlen(suffix);
-    char *result         = memory_allocate_uninitialized(allocator, (s64)(home_length + suffix_length + 1));
+    int home_length   = (int)strlen(home_directory);
+    int prefix_length = (int)strlen(fallback_home_prefix);
+    int suffix_length = (int)strlen(subdirectory_suffix);
+    s64 total_size    = (s64)home_length + 1 + (s64)prefix_length + 1 + (s64)suffix_length + 1;
+    char *buffer      = memory_allocate_uninitialized(allocator, total_size);
 
-    memcpy(result, home_directory, home_length);
-    memcpy(result + home_length, suffix, suffix_length + 1);
+    snprintf(buffer, (size_t)total_size, "%s/%s/%s", home_directory, fallback_home_prefix, subdirectory_suffix);
 
-    return result;
+    return buffer;
+}
+
+char *platform_get_config_directory(Allocator allocator) {
+#if defined(__APPLE__)
+    return posix_build_application_subdirectory("XDG_CONFIG_HOME", "Library/Application Support", "window_manager", allocator);
+#else
+    return posix_build_application_subdirectory("XDG_CONFIG_HOME", ".config", "window_manager", allocator);
+#endif
+}
+
+bool platform_create_directory(const char *path) {
+    if (path == NULL || path[0] == '\0') return false;
+
+    if (mkdir(path, 0755) == 0) return true;
+
+    if (errno == EEXIST || errno == EACCES || errno == EROFS || errno == EPERM || errno == EISDIR) {
+        return platform_get_file_info(path).is_directory;
+    }
+
+    return false;
 }
 
 Platform_File_Info platform_get_file_info(const char *path) {
@@ -162,6 +189,81 @@ Platform_File_Read_Status platform_read_text_file(const char *path, Allocator al
     }
 
     return PLATFORM_FILE_READ_OK;
+}
+
+bool platform_read_entire_file(const char *path, Allocator allocator, String *output_content) {
+    return platform_read_text_file(path, allocator, false, output_content, NULL) == PLATFORM_FILE_READ_OK;
+}
+
+bool platform_write_file_atomically(const char *destination_path, const u8 *bytes, s64 byte_count) {
+    if (destination_path == NULL || destination_path[0] == '\0' || byte_count < 0) return false;
+    if (byte_count > 0 && bytes == NULL) return false;
+
+    const char *last_slash = strrchr(destination_path, '/');
+    size_t directory_length = (last_slash != NULL) ? (size_t)(last_slash - destination_path + 1) : 0;
+    const char *suffix      = ".window_manager_tmp_XXXXXX";
+    size_t suffix_length    = strlen(suffix);
+    char temporary_path[PATH_MAX];
+
+    if (directory_length + suffix_length + 1 >= sizeof(temporary_path)) {
+        return false;
+    }
+
+    if (directory_length > 0) {
+        memcpy(temporary_path, destination_path, directory_length);
+    }
+
+    memcpy(temporary_path + directory_length, suffix, suffix_length + 1);
+
+    int file_descriptor = mkstemp(temporary_path);
+
+    if (file_descriptor < 0) {
+        return false;
+    }
+
+    s64 remaining    = byte_count;
+    const u8 *cursor = bytes;
+    bool succeeded   = true;
+
+    while (remaining > 0) {
+        ssize_t written = write(file_descriptor, cursor, (size_t)remaining);
+
+        if (written > 0) {
+            cursor    += written;
+            remaining -= (s64)written;
+            continue;
+        }
+
+        if (written == -1 && errno == EINTR) continue;
+
+        succeeded = false;
+        break;
+    }
+
+    if (succeeded) {
+        while (fsync(file_descriptor) != 0) {
+            if (errno == EINTR) continue;
+            if (errno == EINVAL || errno == EROFS || errno == ENOTSUP) break;
+            succeeded = false;
+            break;
+        }
+    }
+
+    if (close(file_descriptor) != 0) {
+        succeeded = false;
+    }
+
+    if (!succeeded) {
+        unlink(temporary_path);
+        return false;
+    }
+
+    if (rename(temporary_path, destination_path) != 0) {
+        unlink(temporary_path);
+        return false;
+    }
+
+    return true;
 }
 
 static bool posix_set_close_on_exec(int file_descriptor) {

@@ -108,6 +108,7 @@ static int workspace_index_from_evdev_number_key(u32 evdev_keycode) {
         case KEY_7: return 6;
         case KEY_8: return 7;
         case KEY_9: return 8;
+        case KEY_0: return 9;
         default:    return -1;
     }
 }

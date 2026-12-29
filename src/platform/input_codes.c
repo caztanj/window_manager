@@ -34,6 +34,9 @@
 #ifndef KEY_9
 #define KEY_9 10
 #endif
+#ifndef KEY_0
+#define KEY_0 11
+#endif
 #ifndef KEY_Q
 #define KEY_Q 16
 #endif

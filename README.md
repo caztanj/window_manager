@@ -72,29 +72,15 @@ With `--backend auto` (default), nested mode is used when `WAYLAND_DISPLAY` is s
 
 ## Configuration
 
-Optional key=value file at `$XDG_CONFIG_HOME/window_manager/settings` (`~/.config/window_manager/settings`):
+Settings are loaded from `$XDG_CONFIG_HOME/window_manager/settings` (`~/.config/window_manager/settings` on Linux/OpenBSD, `~/Library/Application Support/window_manager/settings` on macOS), using the same `key = value` format as `../editor`:
 
 ```ini
-outer_gap = 8
-inner_gap = 8
-border_width = 2
-bar_height = 28
-bar_font = Fira Code
-bar_font_size = 14
-# bar_font_path = /path/to/FiraCode-Medium.ttf
-master_ratio = 0.55
-focus_follows_pointer = true
-modifier = auto
-terminal = ghostty
-background_color = #16181DFF
-focused_border_color = #7AA2F7FF
-unfocused_border_color = #3B4252FF
-bar_background_color = #1A1D26FF
-bar_border_color = #2E3440FF
-bar_text_color = #E5E9F0FF
-bar_active_text_color = #16181DFF
-bar_muted_text_color = #6C7689FF
+workspaces = 9
+clock_show_seconds = false
 ```
+
+- `workspaces`: number of workspaces (`1`–`20`, default `9`)
+- `clock_show_seconds`: show seconds in the top bar clock (`true`/`false`, default `false`)
 
 ## Layout
 

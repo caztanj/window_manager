@@ -560,7 +560,7 @@ void bar_emit_to_scene(Output *output, Scene_Command_Buffer *output_buffer) {
 
     char clock_buffer[32];
 
-    if (platform_format_local_clock(clock_buffer, (int)sizeof(clock_buffer))) {
+    if (platform_format_local_clock(clock_buffer, (int)sizeof(clock_buffer), settings.clock_show_seconds)) {
         snprintf(scene_state->last_rendered_clock, sizeof(scene_state->last_rendered_clock), "%s", clock_buffer);
 
         const float32 right_padding = 12.0f;
@@ -578,7 +578,7 @@ void bar_handle_clock_timer_tick(void) {
 
     char clock_buffer[32];
 
-    if (!platform_format_local_clock(clock_buffer, (int)sizeof(clock_buffer))) return;
+    if (!platform_format_local_clock(clock_buffer, (int)sizeof(clock_buffer), settings.clock_show_seconds)) return;
 
     if (strcmp(clock_buffer, scene_state->last_rendered_clock) != 0) {
         snprintf(scene_state->last_rendered_clock, sizeof(scene_state->last_rendered_clock), "%s", clock_buffer);

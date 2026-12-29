@@ -50,10 +50,14 @@ static bool bytes_look_binary(const u8 *bytes, int byte_count) {
 const char *platform_get_operating_system_name(void);
 u64 platform_get_time_nanoseconds(void);
 u64 platform_get_time_milliseconds(void);
-bool platform_format_local_clock(char *output, int output_capacity);
+bool platform_format_local_clock(char *output, int output_capacity, bool show_seconds);
 char *platform_get_config_directory(Allocator allocator);
+bool platform_is_path_separator(u8 byte);
+bool platform_create_directory(const char *path);
 Platform_File_Info platform_get_file_info(const char *path);
 Platform_File_Read_Status platform_read_text_file(const char *path, Allocator allocator, bool reject_binary, String *output_content, int *output_error_number);
+bool platform_read_entire_file(const char *path, Allocator allocator, String *output_content);
+bool platform_write_file_atomically(const char *destination_path, const u8 *bytes, s64 byte_count);
 int platform_create_anonymous_file_descriptor_raw(void);
 int platform_create_anonymous_file(s64 byte_size);
 void platform_install_child_reaper(void);
