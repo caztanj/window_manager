@@ -205,6 +205,7 @@ int main(int argc, char *argv[]) {
     thread_temporary_storage      = context->temporary_storage;
 
     load_settings();
+    load_user_keybindings();
     window_state->active_workspace_index = clamp_integer(window_state->active_workspace_index, 0, settings.workspace_count - 1);
 
     if (cli_options.modifier_choice != MODIFIER_CHOICE_AUTO) {

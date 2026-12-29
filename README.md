@@ -82,6 +82,20 @@ clock_show_seconds = false
 - `workspaces`: number of workspaces (`1`–`20`, default `9`)
 - `clock_show_seconds`: show seconds in the top bar clock (`true`/`false`, default `false`)
 
+Custom keybindings can be placed in a `[keybindings]` section at the end of the same `settings` file (or in a separate `$XDG_CONFIG_HOME/window_manager/keybindings` fallback file), matching `../editor`:
+
+```ini
+[keybindings]
+spawn_terminal = Mod+Enter
+close_window = Mod+Q
+toggle_floating = none
+Alt+T = spawn_terminal
+```
+
+Modifiers: `Mod` (resolves to `Alt` when nested, `Super` on DRM/KMS), `Super`, `Ctrl`, `Alt`, `Shift`. Separate multiple shortcuts for the same action with spaces or commas, or use `none` to unbind.
+
+Available actions: `spawn_terminal`, `close_window`, `quit`, `focus_next`, `focus_previous`, `swap_next`, `swap_previous`, `promote_to_master`, `shrink_master`, `grow_master`, `toggle_floating`, `toggle_fullscreen`, `switch_workspace_1`–`switch_workspace_10`, `move_to_workspace_1`–`move_to_workspace_10`.
+
 ## Layout
 
 ```text
@@ -112,6 +126,7 @@ src/
     layout.c
     scene.c
     bar.c
+    actions.c
     input.c
   wayland/
     wayland_types.c

@@ -72,17 +72,35 @@ void input_begin_interactive_resize(Managed_Window *window) {
     input_state->grab_start_geometry  = window->logical_geometry;
 }
 
+static u32 input_get_active_modifier_mask(void) {
+    if (wayland_state->xkb_state == NULL) return 0;
+
+    u32 modifiers = 0;
+
+    if (xkb_state_mod_name_is_active(wayland_state->xkb_state, XKB_MOD_NAME_LOGO, XKB_STATE_MODS_EFFECTIVE) > 0) {
+        modifiers |= KEYBINDING_MODIFIER_SUPER;
+    }
+
+    if (xkb_state_mod_name_is_active(wayland_state->xkb_state, XKB_MOD_NAME_ALT, XKB_STATE_MODS_EFFECTIVE) > 0) {
+        modifiers |= KEYBINDING_MODIFIER_ALT;
+    }
+
+    if (xkb_state_mod_name_is_active(wayland_state->xkb_state, XKB_MOD_NAME_CTRL, XKB_STATE_MODS_EFFECTIVE) > 0) {
+        modifiers |= KEYBINDING_MODIFIER_CONTROL;
+    }
+
+    if (xkb_state_mod_name_is_active(wayland_state->xkb_state, XKB_MOD_NAME_SHIFT, XKB_STATE_MODS_EFFECTIVE) > 0) {
+        modifiers |= KEYBINDING_MODIFIER_SHIFT;
+    }
+
+    return modifiers;
+}
+
 static bool input_is_compositor_modifier_active(void) {
     if (wayland_state->xkb_state == NULL) return false;
 
     const char *modifier_name = settings.use_alt_modifier ? XKB_MOD_NAME_ALT : XKB_MOD_NAME_LOGO;
     return xkb_state_mod_name_is_active(wayland_state->xkb_state, modifier_name, XKB_STATE_MODS_EFFECTIVE) > 0;
-}
-
-static bool input_is_shift_active(void) {
-    if (wayland_state->xkb_state == NULL) return false;
-
-    return xkb_state_mod_name_is_active(wayland_state->xkb_state, XKB_MOD_NAME_SHIFT, XKB_STATE_MODS_EFFECTIVE) > 0;
 }
 
 static bool input_is_ctrl_active(void) {
@@ -97,22 +115,6 @@ static bool input_is_alt_active(void) {
     return xkb_state_mod_name_is_active(wayland_state->xkb_state, XKB_MOD_NAME_ALT, XKB_STATE_MODS_EFFECTIVE) > 0;
 }
 
-static int workspace_index_from_evdev_number_key(u32 evdev_keycode) {
-    switch (evdev_keycode) {
-        case KEY_1: return 0;
-        case KEY_2: return 1;
-        case KEY_3: return 2;
-        case KEY_4: return 3;
-        case KEY_5: return 4;
-        case KEY_6: return 5;
-        case KEY_7: return 6;
-        case KEY_8: return 7;
-        case KEY_9: return 8;
-        case KEY_0: return 9;
-        default:    return -1;
-    }
-}
-
 static int virtual_terminal_from_keysym(xkb_keysym_t keysym) {
     if (keysym >= XKB_KEY_XF86Switch_VT_1 && keysym <= XKB_KEY_XF86Switch_VT_12) {
         return (int)(keysym - XKB_KEY_XF86Switch_VT_1 + 1);
@@ -125,7 +127,21 @@ static int virtual_terminal_from_keysym(xkb_keysym_t keysym) {
     return -1;
 }
 
-static bool input_handle_compositor_keybinding(u32 evdev_keycode, xkb_keysym_t keysym) {
+static u32 input_get_base_keysym(xkb_keycode_t xkb_keycode, xkb_keysym_t fallback_keysym) {
+    if (wayland_state->xkb_keymap != NULL && wayland_state->xkb_state != NULL) {
+        xkb_layout_index_t layout   = xkb_state_key_get_layout(wayland_state->xkb_state, xkb_keycode);
+        const xkb_keysym_t *symbols = NULL;
+        int symbol_count            = xkb_keymap_key_get_syms_by_level(wayland_state->xkb_keymap, xkb_keycode, layout, 0, &symbols);
+
+        if (symbol_count > 0 && symbols != NULL) {
+            return (u32)xkb_keysym_to_lower(symbols[0]);
+        }
+    }
+
+    return (u32)xkb_keysym_to_lower(fallback_keysym);
+}
+
+static bool input_handle_compositor_keybinding(xkb_keycode_t xkb_keycode, xkb_keysym_t keysym) {
     int virtual_terminal = virtual_terminal_from_keysym(keysym);
 
     if (virtual_terminal > 0 && active_backend != NULL && active_backend->switch_virtual_terminal != NULL) {
@@ -133,85 +149,10 @@ static bool input_handle_compositor_keybinding(u32 evdev_keycode, xkb_keysym_t k
         return true;
     }
 
-    if (!input_is_compositor_modifier_active()) {
-        return false;
-    }
+    u32 active_modifiers = input_get_active_modifier_mask();
+    u32 base_keysym      = input_get_base_keysym(xkb_keycode, keysym);
 
-    bool shift_active = input_is_shift_active();
-
-    if (evdev_keycode == KEY_ENTER) {
-        if (shift_active) {
-            window_promote_focused_to_master();
-        } else {
-            platform_spawn_client_process(settings.terminal_command, wayland_state->socket_name);
-        }
-
-        return true;
-    }
-
-    if (evdev_keycode == KEY_Q && !shift_active) {
-        window_close_focused();
-        return true;
-    }
-
-    if (evdev_keycode == KEY_E && shift_active) {
-        quit = true;
-        return true;
-    }
-
-    if (evdev_keycode == KEY_J || evdev_keycode == KEY_DOWN) {
-        if (shift_active) {
-            window_swap_tiled_in_workspace(1);
-        } else {
-            window_cycle_focus(1);
-        }
-
-        return true;
-    }
-
-    if (evdev_keycode == KEY_K || evdev_keycode == KEY_UP) {
-        if (shift_active) {
-            window_swap_tiled_in_workspace(-1);
-        } else {
-            window_cycle_focus(-1);
-        }
-
-        return true;
-    }
-
-    if (evdev_keycode == KEY_H) {
-        window_adjust_master_ratio(-0.05f);
-        return true;
-    }
-
-    if (evdev_keycode == KEY_L) {
-        window_adjust_master_ratio(0.05f);
-        return true;
-    }
-
-    if (evdev_keycode == KEY_SPACE) {
-        window_toggle_floating(window_get_focused());
-        return true;
-    }
-
-    if (evdev_keycode == KEY_F) {
-        window_toggle_fullscreen(window_get_focused());
-        return true;
-    }
-
-    int workspace_index = workspace_index_from_evdev_number_key(evdev_keycode);
-
-    if (workspace_index >= 0 && workspace_index < settings.workspace_count) {
-        if (shift_active) {
-            window_move_focused_to_workspace(workspace_index);
-        } else {
-            window_switch_workspace(workspace_index);
-        }
-
-        return true;
-    }
-
-    return false;
+    return execute_keybinding_for_key_event(active_modifiers, base_keysym);
 }
 
 void window_manager_handle_key_event(u32 time_milliseconds, u32 evdev_keycode, bool pressed) {
@@ -222,7 +163,7 @@ void window_manager_handle_key_event(u32 time_milliseconds, u32 evdev_keycode, b
         xkb_keysym_t keysym       = xkb_state_key_get_one_sym(wayland_state->xkb_state, xkb_keycode);
 
         if (pressed) {
-            consumed = input_handle_compositor_keybinding(evdev_keycode, keysym);
+            consumed = input_handle_compositor_keybinding(xkb_keycode, keysym);
         }
 
         xkb_state_update_key(wayland_state->xkb_state, xkb_keycode, pressed ? XKB_KEY_DOWN : XKB_KEY_UP);

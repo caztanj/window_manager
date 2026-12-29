@@ -55,9 +55,15 @@ typedef struct setting_descriptor {
 
 struct settings_state {
     Settings settings;
+    bool had_keybindings_section;
 };
 
-#define settings (active_window_manager_context->settings_module_state->settings)
+#define settings                        (active_window_manager_context->settings_module_state->settings)
+#define settings_had_keybindings_section (active_window_manager_context->settings_module_state->had_keybindings_section)
+
+void append_keybindings_to_settings_content(String *content);
+void reset_keybindings_to_defaults_for_settings_load(void);
+void parse_keybindings_settings_line(String line);
 
 static inline void *get_setting_value_pointer(const Setting_Descriptor *descriptor) {
     if (descriptor == NULL || !descriptor->has_value) return NULL;
@@ -233,6 +239,8 @@ bool save_settings_to_path(const char *path) {
         }
     }
 
+    append_keybindings_to_settings_content(&content);
+
     return platform_write_file_atomically(path, content.data, (s64)content.count);
 }
 
@@ -248,6 +256,8 @@ bool save_settings(void) {
 
 void load_settings_from_path(const char *path) {
     apply_default_settings();
+    reset_keybindings_to_defaults_for_settings_load();
+    settings_had_keybindings_section = false;
 
     if (path == NULL) return;
 
@@ -257,7 +267,8 @@ void load_settings_from_path(const char *path) {
         return;
     }
 
-    int position = 0;
+    int position               = 0;
+    bool in_keybindings_section = false;
 
     while (position < content.count) {
         int line_start = position;
@@ -275,6 +286,22 @@ void load_settings_from_path(const char *path) {
         String line = string_trim_ascii_whitespace(raw_line);
 
         if (line.count == 0 || line.data[0] == '#') continue;
+
+        if (string_equals_cstring(line, "[keybindings]")) {
+            in_keybindings_section           = true;
+            settings_had_keybindings_section = true;
+            continue;
+        }
+
+        if (line.data[0] == '[') {
+            in_keybindings_section = false;
+            continue;
+        }
+
+        if (in_keybindings_section) {
+            parse_keybindings_settings_line(line);
+            continue;
+        }
 
         Split_From_Left_Result pair = split_from_left(line, '=');
 
