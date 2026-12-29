@@ -359,6 +359,8 @@ static void drm_seat_disable_callback(struct libseat *seat, void *user_data) {
     Drm_Backend_Data *data = user_data;
     data->session_active   = false;
 
+    lock_screen_cancel_key_repeat();
+
     if (data->libinput != NULL) {
         libinput_suspend(data->libinput);
     }

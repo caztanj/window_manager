@@ -40,6 +40,7 @@ typedef struct nested_wayland_host_callbacks {
     void (*on_resize)(void *user_data, int width, int height);
     void (*on_close)(void *user_data);
     void (*on_key)(void *user_data, uint32_t time_milliseconds, uint32_t evdev_keycode, bool pressed);
+    void (*on_keyboard_leave)(void *user_data);
     void (*on_pointer_motion)(void *user_data, uint32_t time_milliseconds, double x, double y);
     void (*on_pointer_button)(void *user_data, uint32_t time_milliseconds, uint32_t button_code, bool pressed);
     void (*on_pointer_axis)(void *user_data, uint32_t time_milliseconds, bool horizontal, double delta_value);
@@ -110,10 +111,15 @@ static void host_keyboard_enter(void *data, struct wl_keyboard *keyboard, uint32
 }
 
 static void host_keyboard_leave(void *data, struct wl_keyboard *keyboard, uint32_t serial, struct wl_surface *surface) {
-    (void)data;
     (void)keyboard;
     (void)serial;
     (void)surface;
+
+    Nested_Wayland_Host *host = data;
+
+    if (host->callbacks.on_keyboard_leave != NULL) {
+        host->callbacks.on_keyboard_leave(host->callbacks.user_data);
+    }
 }
 
 static void host_keyboard_key(void *data, struct wl_keyboard *keyboard, uint32_t serial, uint32_t time_milliseconds, uint32_t keycode, uint32_t state) {

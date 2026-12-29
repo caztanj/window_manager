@@ -213,8 +213,8 @@ void window_manager_context_destroy_internal(Window_Manager_Context *context) {
     active_window_manager_context = context;
     thread_temporary_storage      = context->temporary_storage;
 
-    wayland_server_shutdown();
     lock_state_shutdown();
+    wayland_server_shutdown();
     bar_shutdown();
     renderer_shutdown();
     backend_shutdown();

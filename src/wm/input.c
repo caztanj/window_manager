@@ -77,7 +77,7 @@ void input_begin_interactive_resize(Managed_Window *window) {
     input_state->grab_start_geometry  = window->logical_geometry;
 }
 
-static u32 input_get_active_modifier_mask(void) {
+u32 input_get_active_modifier_mask(void) {
     if (wayland_state->xkb_state == NULL) return 0;
 
     u32 modifiers = 0;
@@ -169,7 +169,9 @@ void window_manager_handle_key_event(u32 time_milliseconds, u32 evdev_keycode, b
 
         if (lock_screen_is_locked()) {
             if (pressed) {
-                lock_screen_handle_key(xkb_keycode, keysym, input_get_active_modifier_mask());
+                lock_screen_handle_key_press(xkb_keycode, keysym, input_get_active_modifier_mask());
+            } else {
+                lock_screen_handle_key_release(xkb_keycode);
             }
 
             xkb_state_update_key(wayland_state->xkb_state, xkb_keycode, pressed ? XKB_KEY_DOWN : XKB_KEY_UP);

@@ -160,6 +160,10 @@ bool platform_authenticate_user_sync(const char *username, const char *password)
         }
     }
 
+    if (status != PAM_SUCCESS && status != PAM_AUTH_ERR) {
+        fprintf(stderr, "Error: PAM authentication failed (%s): %s\n", service_name, pam_strerror(pam_handle, status));
+    }
+
     pam_end(pam_handle, status);
     return status == PAM_SUCCESS;
 }
@@ -168,6 +172,7 @@ bool platform_authenticate_user_sync(const char *username, const char *password)
     UNUSED(username);
     UNUSED(password);
 
+    fprintf(stderr, "Error: PAM authentication is disabled in this build\n");
     return false;
 }
 #endif

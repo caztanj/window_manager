@@ -5,6 +5,7 @@ typedef struct nested_wayland_host_callbacks {
     void (*on_resize)(void *user_data, int width, int height);
     void (*on_close)(void *user_data);
     void (*on_key)(void *user_data, u32 time_milliseconds, u32 evdev_keycode, bool pressed);
+    void (*on_keyboard_leave)(void *user_data);
     void (*on_pointer_motion)(void *user_data, u32 time_milliseconds, float64 x, float64 y);
     void (*on_pointer_button)(void *user_data, u32 time_milliseconds, u32 button_code, bool pressed);
     void (*on_pointer_axis)(void *user_data, u32 time_milliseconds, bool horizontal, float64 delta_value);
@@ -70,6 +71,11 @@ static void nested_on_key(void *user_data, u32 time_milliseconds, u32 evdev_keyc
     window_manager_handle_key_event(time_milliseconds, evdev_keycode, pressed);
 }
 
+static void nested_on_keyboard_leave(void *user_data) {
+    UNUSED(user_data);
+    lock_screen_cancel_key_repeat();
+}
+
 static void nested_on_pointer_motion(void *user_data, u32 time_milliseconds, float64 x, float64 y) {
     UNUSED(user_data);
     window_manager_handle_pointer_motion_absolute(time_milliseconds, x, y);
@@ -129,6 +135,7 @@ static bool nested_backend_initialize(struct wl_event_loop *event_loop) {
         .on_resize         = nested_on_resize,
         .on_close          = nested_on_close,
         .on_key            = nested_on_key,
+        .on_keyboard_leave = nested_on_keyboard_leave,
         .on_pointer_motion = nested_on_pointer_motion,
         .on_pointer_button = nested_on_pointer_button,
         .on_pointer_axis   = nested_on_pointer_axis,
