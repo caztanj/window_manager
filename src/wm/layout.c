@@ -1,3 +1,24 @@
+int layout_get_effective_bar_height(const Output *output) {
+    if (output == NULL || settings.bar_height <= 0) return 0;
+
+    return clamp_integer(settings.bar_height, 0, MAX(0, output->height - 1));
+}
+
+Rectangle_Integer layout_get_usable_work_area(const Output *output) {
+    if (output == NULL) {
+        return (Rectangle_Integer) { 0, 0, 1, 1 };
+    }
+
+    int bar_height = layout_get_effective_bar_height(output);
+
+    return (Rectangle_Integer) {
+        .x      = 0,
+        .y      = bar_height,
+        .width  = MAX(1, output->width),
+        .height = MAX(1, output->height - bar_height),
+    };
+}
+
 static void layout_apply_window_geometry(Managed_Window *window, Rectangle_Integer slot_geometry) {
     window->logical_geometry = slot_geometry;
 
@@ -23,6 +44,8 @@ void layout_arrange_workspace(Output *output, int workspace_index) {
         .height = MAX(1, output->height),
     };
 
+    Rectangle_Integer work_area = layout_get_usable_work_area(output);
+
     Array_Window_Pointer tiled_windows = array_window_pointer_new_with_allocator(temporary_allocator);
 
     for (int i = 0; i < window_state->windows.count; i++) {
@@ -34,12 +57,12 @@ void layout_arrange_workspace(Output *output, int workspace_index) {
             layout_apply_window_geometry(window, output_rectangle);
         } else if (window->mode == WINDOW_MODE_FLOATING) {
             if (!window->floating_geometry_initialized) {
-                int default_width  = MAX(200, (output_rectangle.width * 2) / 3);
-                int default_height = MAX(150, (output_rectangle.height * 2) / 3);
+                int default_width  = MAX(200, (work_area.width * 2) / 3);
+                int default_height = MAX(150, (work_area.height * 2) / 3);
 
                 window->saved_floating_geometry = (Rectangle_Integer) {
-                    .x      = output_rectangle.x + (output_rectangle.width - default_width) / 2,
-                    .y      = output_rectangle.y + (output_rectangle.height - default_height) / 2,
+                    .x      = work_area.x + (work_area.width - default_width) / 2,
+                    .y      = work_area.y + (work_area.height - default_height) / 2,
                     .width  = default_width,
                     .height = default_height,
                 };
@@ -48,10 +71,10 @@ void layout_arrange_workspace(Output *output, int workspace_index) {
 
             Rectangle_Integer floating = window->saved_floating_geometry;
 
-            floating.width  = clamp_integer(floating.width, 64, output_rectangle.width);
-            floating.height = clamp_integer(floating.height, 64, output_rectangle.height);
-            floating.x      = clamp_integer(floating.x, output_rectangle.x, output_rectangle.x + output_rectangle.width - floating.width);
-            floating.y      = clamp_integer(floating.y, output_rectangle.y, output_rectangle.y + output_rectangle.height - floating.height);
+            floating.width  = clamp_integer(floating.width, 64, work_area.width);
+            floating.height = clamp_integer(floating.height, 64, work_area.height);
+            floating.x      = clamp_integer(floating.x, work_area.x, work_area.x + work_area.width - floating.width);
+            floating.y      = clamp_integer(floating.y, work_area.y, work_area.y + work_area.height - floating.height);
 
             window->saved_floating_geometry = floating;
             layout_apply_window_geometry(window, floating);
@@ -68,10 +91,10 @@ void layout_arrange_workspace(Output *output, int workspace_index) {
     int inner_gap = settings.inner_gap;
 
     Rectangle_Integer usable = {
-        .x      = output_rectangle.x + outer_gap,
-        .y      = output_rectangle.y + outer_gap,
-        .width  = MAX(1, output_rectangle.width - outer_gap * 2),
-        .height = MAX(1, output_rectangle.height - outer_gap * 2),
+        .x      = work_area.x + outer_gap,
+        .y      = work_area.y + outer_gap,
+        .width  = MAX(1, work_area.width - outer_gap * 2),
+        .height = MAX(1, work_area.height - outer_gap * 2),
     };
 
     if (tiled_count == 1) {

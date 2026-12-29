@@ -83,6 +83,7 @@ typedef struct display_backend Display_Backend;
 typedef struct output Output;
 typedef struct managed_window Managed_Window;
 typedef struct scene_command_buffer Scene_Command_Buffer;
+typedef struct bar_font_atlas Bar_Font_Atlas;
 typedef struct wayland_surface Wayland_Surface;
 typedef struct wayland_xdg_surface Wayland_Xdg_Surface;
 typedef struct wayland_xdg_toplevel Wayland_Xdg_Toplevel;
@@ -121,6 +122,7 @@ static _Thread_local Window_Manager_Context *active_window_manager_context = NUL
 #include "wm/window.c"
 #include "wm/layout.c"
 #include "wm/scene.c"
+#include "wm/bar.c"
 #include "wm/input.c"
 
 #include "wayland/wayland_dmabuf.c"
@@ -196,6 +198,7 @@ void window_manager_context_destroy_internal(Window_Manager_Context *context) {
     thread_temporary_storage      = context->temporary_storage;
 
     wayland_server_shutdown();
+    bar_shutdown();
     renderer_shutdown();
     backend_shutdown();
     input_state_shutdown();

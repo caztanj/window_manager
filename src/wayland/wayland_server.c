@@ -1,3 +1,15 @@
+static int wayland_clock_timer_callback(void *user_data) {
+    UNUSED(user_data);
+
+    bar_handle_clock_timer_tick();
+
+    if (wayland_state->clock_timer_source != NULL) {
+        wl_event_source_timer_update(wayland_state->clock_timer_source, 1000);
+    }
+
+    return 0;
+}
+
 bool wayland_server_initialize(void) {
     wl_list_init(&wayland_state->surfaces);
     wl_list_init(&wayland_state->xdg_surfaces);
@@ -46,6 +58,12 @@ bool wayland_server_initialize(void) {
         return false;
     }
 
+    wayland_state->clock_timer_source = wl_event_loop_add_timer(wayland_state->event_loop, wayland_clock_timer_callback, NULL);
+
+    if (wayland_state->clock_timer_source != NULL) {
+        wl_event_source_timer_update(wayland_state->clock_timer_source, 1000);
+    }
+
     wayland_state->initialized = true;
     return true;
 }
@@ -64,6 +82,11 @@ void wayland_server_run(void) {
 
 void wayland_server_shutdown(void) {
     if (wayland_state->display == NULL) return;
+
+    if (wayland_state->clock_timer_source != NULL) {
+        wl_event_source_remove(wayland_state->clock_timer_source);
+        wayland_state->clock_timer_source = NULL;
+    }
 
     wayland_dmabuf_shutdown();
     wayland_seat_shutdown();

@@ -50,6 +50,7 @@ static bool bytes_look_binary(const u8 *bytes, int byte_count) {
 const char *platform_get_operating_system_name(void);
 u64 platform_get_time_nanoseconds(void);
 u64 platform_get_time_milliseconds(void);
+bool platform_format_local_clock(char *output, int output_capacity);
 char *platform_get_config_directory(Allocator allocator);
 Platform_File_Info platform_get_file_info(const char *path);
 Platform_File_Read_Status platform_read_text_file(const char *path, Allocator allocator, bool reject_binary, String *output_content, int *output_error_number);

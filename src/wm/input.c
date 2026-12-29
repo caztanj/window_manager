@@ -259,6 +259,14 @@ static Wayland_Surface *input_find_surface_at(float64 x, float64 y, float64 *out
         return NULL;
     }
 
+    Output *output = backend_get_primary_output();
+
+    if (output != NULL && window->mode != WINDOW_MODE_FULLSCREEN && (int)y < layout_get_effective_bar_height(output)) {
+        if (output_surface_x != NULL) *output_surface_x = x;
+        if (output_surface_y != NULL) *output_surface_y = y;
+        return NULL;
+    }
+
     int border_width = (window->mode == WINDOW_MODE_FULLSCREEN) ? 0 : settings.border_width;
     Rectangle_Integer content = rectangle_integer_inset(window->logical_geometry, border_width);
 
@@ -294,8 +302,13 @@ static void input_update_pointer_position_internal(u32 time_milliseconds) {
             int delta_y = (int)(input_state->pointer_y - input_state->grab_start_pointer_y);
 
             if (input_state->grab_mode == INTERACTIVE_GRAB_MOVE) {
-                window->saved_floating_geometry.x = input_state->grab_start_geometry.x + delta_x;
-                window->saved_floating_geometry.y = input_state->grab_start_geometry.y + delta_y;
+                Output *output  = backend_get_primary_output();
+                int minimum_y   = (output != NULL) ? layout_get_effective_bar_height(output) : 0;
+                int target_x    = input_state->grab_start_geometry.x + delta_x;
+                int target_y    = MAX(minimum_y, input_state->grab_start_geometry.y + delta_y);
+
+                window->saved_floating_geometry.x = target_x;
+                window->saved_floating_geometry.y = target_y;
                 window->logical_geometry          = window->saved_floating_geometry;
             } else if (input_state->grab_mode == INTERACTIVE_GRAB_RESIZE) {
                 window->saved_floating_geometry.width  = MAX(120, input_state->grab_start_geometry.width + delta_x);
@@ -354,6 +367,16 @@ void window_manager_handle_pointer_button(u32 time_milliseconds, u32 button_code
 
         backend_schedule_all_outputs();
         return;
+    }
+
+    if (pressed && button_code == BTN_LEFT && !bar_active_workspace_has_fullscreen()) {
+        Output *output        = backend_get_primary_output();
+        int clicked_workspace = bar_hit_test_workspace(output, (int)input_state->pointer_x, (int)input_state->pointer_y);
+
+        if (clicked_workspace >= 0) {
+            window_switch_workspace(clicked_workspace);
+            return;
+        }
     }
 
     float64 surface_x        = 0.0;

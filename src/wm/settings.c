@@ -11,6 +11,10 @@ typedef struct settings {
     int outer_gap;
     int inner_gap;
     int border_width;
+    int bar_height;
+    int bar_font_size;
+    char bar_font[128];
+    char bar_font_path[256];
     float32 master_ratio;
     int workspace_count;
     bool focus_follows_pointer;
@@ -19,6 +23,11 @@ typedef struct settings {
     Color_Rgba background_color;
     Color_Rgba focused_border_color;
     Color_Rgba unfocused_border_color;
+    Color_Rgba bar_background_color;
+    Color_Rgba bar_border_color;
+    Color_Rgba bar_text_color;
+    Color_Rgba bar_active_text_color;
+    Color_Rgba bar_muted_text_color;
     Color_Rgba workspace_active_color;
     Color_Rgba workspace_occupied_color;
     Color_Rgba workspace_empty_color;
@@ -65,6 +74,10 @@ void settings_initialize_defaults(void) {
         .outer_gap                = 8,
         .inner_gap                = 8,
         .border_width             = 2,
+        .bar_height               = 28,
+        .bar_font_size            = 14,
+        .bar_font                 = "Fira Code",
+        .bar_font_path            = "",
         .master_ratio             = 0.55f,
         .workspace_count          = DEFAULT_WORKSPACE_COUNT,
         .focus_follows_pointer    = true,
@@ -73,6 +86,11 @@ void settings_initialize_defaults(void) {
         .background_color         = color_rgba_from_hex_u32(0x16181DFF),
         .focused_border_color     = color_rgba_from_hex_u32(0x7AA2F7FF),
         .unfocused_border_color   = color_rgba_from_hex_u32(0x3B4252FF),
+        .bar_background_color     = color_rgba_from_hex_u32(0x1A1D26FF),
+        .bar_border_color         = color_rgba_from_hex_u32(0x2E3440FF),
+        .bar_text_color           = color_rgba_from_hex_u32(0xE5E9F0FF),
+        .bar_active_text_color    = color_rgba_from_hex_u32(0x16181DFF),
+        .bar_muted_text_color     = color_rgba_from_hex_u32(0x6C7689FF),
         .workspace_active_color   = color_rgba_from_hex_u32(0x7AA2F7FF),
         .workspace_occupied_color = color_rgba_from_hex_u32(0x9ECE6AFF),
         .workspace_empty_color    = color_rgba_from_hex_u32(0x3B425299),
@@ -163,6 +181,23 @@ static void settings_apply_key_value(String key, String value) {
         if (parse_settings_integer(value, &integer_value)) {
             settings.border_width = clamp_integer(integer_value, 0, 32);
         }
+    } else if (string_equals_cstring(key, "bar_height")) {
+        if (parse_settings_integer(value, &integer_value)) {
+            settings.bar_height = clamp_integer(integer_value, 0, 128);
+        }
+    } else if (string_equals_cstring(key, "bar_font_size")) {
+        if (parse_settings_integer(value, &integer_value)) {
+            settings.bar_font_size = clamp_integer(integer_value, 8, 48);
+        }
+    } else if (string_equals_cstring(key, "bar_font")) {
+        char *cstring = to_cstring_with_allocator(value, temporary_allocator);
+
+        if (cstring[0] != '\0') {
+            snprintf(settings.bar_font, sizeof(settings.bar_font), "%s", cstring);
+        }
+    } else if (string_equals_cstring(key, "bar_font_path")) {
+        char *cstring = to_cstring_with_allocator(value, temporary_allocator);
+        snprintf(settings.bar_font_path, sizeof(settings.bar_font_path), "%s", cstring);
     } else if (string_equals_cstring(key, "master_ratio")) {
         if (parse_settings_float(value, &float_value)) {
             settings.master_ratio = clamp_float32(float_value, 0.2f, 0.8f);
@@ -196,6 +231,26 @@ static void settings_apply_key_value(String key, String value) {
     } else if (string_equals_cstring(key, "unfocused_border_color")) {
         if (parse_settings_color(value, &color)) {
             settings.unfocused_border_color = color;
+        }
+    } else if (string_equals_cstring(key, "bar_background_color")) {
+        if (parse_settings_color(value, &color)) {
+            settings.bar_background_color = color;
+        }
+    } else if (string_equals_cstring(key, "bar_border_color")) {
+        if (parse_settings_color(value, &color)) {
+            settings.bar_border_color = color;
+        }
+    } else if (string_equals_cstring(key, "bar_text_color")) {
+        if (parse_settings_color(value, &color)) {
+            settings.bar_text_color = color;
+        }
+    } else if (string_equals_cstring(key, "bar_active_text_color")) {
+        if (parse_settings_color(value, &color)) {
+            settings.bar_active_text_color = color;
+        }
+    } else if (string_equals_cstring(key, "bar_muted_text_color")) {
+        if (parse_settings_color(value, &color)) {
+            settings.bar_muted_text_color = color;
         }
     }
 }

@@ -13,6 +13,7 @@ typedef struct scene_command {
     Color_Rgba color;
     float32 opacity;
     float32 corner_radius;
+    bool has_tint;
     Renderer_Texture texture;
 } Scene_Command;
 
@@ -24,20 +25,25 @@ struct scene_command_buffer {
 
 struct scene_state {
     u64 last_frame_update_nanoseconds;
+    char last_rendered_clock[32];
+    Bar_Font_Atlas *bar_font_atlas;
 };
 
 #define scene_state (active_window_manager_context->scene_module_state)
 
 void scene_state_initialize(void) {
     scene_state->last_frame_update_nanoseconds = platform_get_time_nanoseconds();
+    scene_state->last_rendered_clock[0]        = '\0';
 }
 
 void scene_state_shutdown(void) {
 }
 
-static void scene_push_command(Scene_Command_Buffer *buffer, Scene_Command command) {
+void scene_push_command(Scene_Command_Buffer *buffer, Scene_Command command) {
     array_scene_command_add(&buffer->commands, command);
 }
+
+void bar_emit_to_scene(Output *output, Scene_Command_Buffer *output_buffer);
 
 /*
  * Single frame-update hook for future animations.
@@ -134,36 +140,6 @@ static void scene_emit_window(Scene_Command_Buffer *buffer, Managed_Window *wind
     scene_push_command(buffer, (Scene_Command) {
         .kind = SCENE_COMMAND_POP_CLIP,
     });
-}
-
-static void scene_emit_workspace_indicators(Scene_Command_Buffer *buffer) {
-    const float32 pip_size = 6.0f;
-    const float32 pip_gap  = 5.0f;
-    const float32 start_x  = (float32)(settings.outer_gap + 4);
-    const float32 start_y  = (float32)(settings.outer_gap + 4);
-
-    for (int i = 0; i < settings.workspace_count; i++) {
-        Color_Rgba color = settings.workspace_empty_color;
-
-        if (i == window_state->active_workspace_index) {
-            color = settings.workspace_active_color;
-        } else if (workspace_has_mapped_windows(i)) {
-            color = settings.workspace_occupied_color;
-        }
-
-        scene_push_command(buffer, (Scene_Command) {
-            .kind          = SCENE_COMMAND_SOLID_RECTANGLE,
-            .rectangle     = {
-                .x      = start_x + (float32)i * (pip_size + pip_gap),
-                .y      = start_y,
-                .width  = pip_size,
-                .height = pip_size,
-            },
-            .color         = color,
-            .opacity       = 1.0f,
-            .corner_radius = 1.0f,
-        });
-    }
 }
 
 static void scene_emit_default_cursor(Scene_Command_Buffer *buffer, float32 cursor_x, float32 cursor_y) {
@@ -280,7 +256,7 @@ void scene_build_for_output(Output *output, Scene_Command_Buffer *output_buffer)
             }
         }
 
-        scene_emit_workspace_indicators(output_buffer);
+        bar_emit_to_scene(output, output_buffer);
     } else {
         for (int i = 0; i < window_state->windows.count; i++) {
             Managed_Window *window = window_state->windows.data[i];

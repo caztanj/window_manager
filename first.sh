@@ -9,6 +9,7 @@ mode="debug"
 allow_nested=1
 allow_drm=1
 allow_udev=1
+allow_freetype=1
 
 for argument in "$@"; do
     case "$argument" in
@@ -24,8 +25,11 @@ for argument in "$@"; do
         --no-udev)
             allow_udev=0
             ;;
+        --no-freetype)
+            allow_freetype=0
+            ;;
         *)
-            printf "Usage: %s [debug|release] [--no-nested] [--no-drm] [--no-udev]\n" "$0" >&2
+            printf "Usage: %s [debug|release] [--no-nested] [--no-drm] [--no-udev] [--no-freetype]\n" "$0" >&2
             exit 1
             ;;
     esac
@@ -83,24 +87,31 @@ case "$operating_system" in
     Linux)
         add_include_directory "/usr/include"
         add_include_directory "/usr/include/libdrm"
+        add_include_directory "/usr/include/freetype2"
         ;;
     OpenBSD)
         add_include_directory "/usr/local/include"
         add_include_directory "/usr/local/include/libdrm"
+        add_include_directory "/usr/local/include/freetype2"
         add_include_directory "/usr/X11R6/include"
         add_include_directory "/usr/X11R6/include/libdrm"
+        add_include_directory "/usr/X11R6/include/freetype2"
         add_library_directory "/usr/local/lib"
         add_library_directory "/usr/X11R6/lib"
         ;;
     FreeBSD|NetBSD|DragonFly)
         add_include_directory "/usr/include"
         add_include_directory "/usr/include/libdrm"
+        add_include_directory "/usr/include/freetype2"
         add_include_directory "/usr/local/include"
         add_include_directory "/usr/local/include/libdrm"
+        add_include_directory "/usr/local/include/freetype2"
         add_include_directory "/usr/pkg/include"
         add_include_directory "/usr/pkg/include/libdrm"
+        add_include_directory "/usr/pkg/include/freetype2"
         add_include_directory "/usr/X11R6/include"
         add_include_directory "/usr/X11R6/include/libdrm"
+        add_include_directory "/usr/X11R6/include/freetype2"
         add_library_directory "/usr/local/lib"
         add_library_directory "/usr/pkg/lib"
         add_library_directory "/usr/X11R6/lib"
@@ -120,6 +131,13 @@ fi
 enable_nested=0
 enable_drm=0
 enable_udev=0
+enable_freetype=0
+
+if [ "$allow_freetype" -eq 1 ] && has_header "ft2build.h" && has_header "fontconfig/fontconfig.h"; then
+    enable_freetype=1
+    define_flags="$define_flags -DWINDOW_MANAGER_ENABLE_FREETYPE=1"
+    link_libraries="$link_libraries -lfreetype -lfontconfig"
+fi
 
 if [ "$allow_nested" -eq 1 ] && has_header "wayland-client.h" && has_header "wayland-egl.h"; then
     enable_nested=1
@@ -195,8 +213,8 @@ if [ "$enable_nested" -eq 1 ]; then
     extra_objects="$extra_objects $output_directory/nested_wayland_host.o"
 fi
 
-printf "Building window_manager %s (%s, os=%s, nested=%d, drm=%d, udev=%d)\n" \
-    "$window_manager_version" "$mode" "$operating_system" "$enable_nested" "$enable_drm" "$enable_udev"
+printf "Building window_manager %s (%s, os=%s, nested=%d, drm=%d, udev=%d, freetype=%d)\n" \
+    "$window_manager_version" "$mode" "$operating_system" "$enable_nested" "$enable_drm" "$enable_udev" "$enable_freetype"
 
 # shellcheck disable=SC2086
 "$compiler" src/main.c \

@@ -226,6 +226,7 @@ typedef struct wayland_data_offer {
 struct wayland_state {
     struct wl_display *display;
     struct wl_event_loop *event_loop;
+    struct wl_event_source *clock_timer_source;
     char socket_name[108];
 
     struct wl_global *compositor_global;

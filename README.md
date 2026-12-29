@@ -18,8 +18,9 @@ Adding a future platform only requires:
 
 Requires a C11 compiler (`cc` — GCC or Clang) and `wayland-scanner`. `first.sh` automatically detects available headers and enables the `nested`, `drm`, and `udev` components accordingly.
 
-- **Linux** development headers: `wayland-server`, `wayland-client`, `wayland-egl`, `libdrm`, `gbm`, `EGL`, `GLESv2`, `libinput`, `libseat`, `libudev`, `xkbcommon`.
-- **OpenBSD** packages: `wayland`, `seatd`, `libinput-openbsd`, `libxkbcommon` (and optionally `libudev-openbsd`), plus base Xenocara (`/usr/X11R6`) DRM/Mesa/EGL/GLES2 headers. On OpenBSD, enable and start `seatd` (`rcctl enable seatd && rcctl start seatd`) and add your user to `_seatd` before launching with `--backend drm`.
+- **Linux** development headers: `wayland-server`, `wayland-client`, `wayland-egl`, `libdrm`, `gbm`, `EGL`, `GLESv2`, `libinput`, `libseat`, `libudev`, `xkbcommon`, `freetype2`, `fontconfig`.
+- **OpenBSD** packages: `wayland`, `seatd`, `libinput-openbsd`, `libxkbcommon` (and optionally `libudev-openbsd`), plus base Xenocara (`/usr/X11R6`) DRM/Mesa/EGL/GLES2/FreeType/Fontconfig headers. On OpenBSD, enable and start `seatd` (`rcctl enable seatd && rcctl start seatd`) and add your user to `_seatd` before launching with `--backend drm`.
+- For the top bar font, install **Fira Code** (e.g. `ttf-fira-code` on Arch Linux or `fira-code` on OpenBSD). If missing, Fontconfig falls back to the system monospace font.
 
 ```sh
 ./first.sh debug
@@ -31,6 +32,7 @@ Optional build flags:
 - `--no-nested`: disable the nested Wayland backend
 - `--no-drm`: disable the DRM/KMS backend
 - `--no-udev`: build DRM/KMS using `libinput_path_create_context` instead of `libudev`
+- `--no-freetype`: disable FreeType/Fontconfig bar text rendering (uses built-in fallback glyphs)
 
 Outputs `build_debug/window_manager` and `build_release/window_manager`.
 
@@ -76,6 +78,10 @@ Optional key=value file at `$XDG_CONFIG_HOME/window_manager/settings` (`~/.confi
 outer_gap = 8
 inner_gap = 8
 border_width = 2
+bar_height = 28
+bar_font = Fira Code
+bar_font_size = 14
+# bar_font_path = /path/to/FiraCode-Medium.ttf
 master_ratio = 0.55
 focus_follows_pointer = true
 modifier = auto
@@ -83,6 +89,11 @@ terminal = ghostty
 background_color = #16181DFF
 focused_border_color = #7AA2F7FF
 unfocused_border_color = #3B4252FF
+bar_background_color = #1A1D26FF
+bar_border_color = #2E3440FF
+bar_text_color = #E5E9F0FF
+bar_active_text_color = #16181DFF
+bar_muted_text_color = #6C7689FF
 ```
 
 ## Layout
@@ -114,6 +125,7 @@ src/
     window.c
     layout.c
     scene.c
+    bar.c
     input.c
   wayland/
     wayland_types.c

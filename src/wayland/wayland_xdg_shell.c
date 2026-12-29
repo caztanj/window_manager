@@ -119,18 +119,27 @@ void wayland_xdg_surface_handle_commit(Wayland_Xdg_Surface *xdg_surface) {
             Output *output = backend_get_primary_output();
 
             if (output != NULL) {
-                int initial_width  = MAX(200, output->width - settings.outer_gap * 2);
-                int initial_height = MAX(150, output->height - settings.outer_gap * 2);
+                if (toplevel->requested_fullscreen) {
+                    toplevel->window->mode             = WINDOW_MODE_FULLSCREEN;
+                    toplevel->window->logical_geometry = (Rectangle_Integer) {
+                        .x      = 0,
+                        .y      = 0,
+                        .width  = MAX(1, output->width),
+                        .height = MAX(1, output->height),
+                    };
+                } else {
+                    Rectangle_Integer work_area = layout_get_usable_work_area(output);
+                    int initial_width           = MAX(200, work_area.width - settings.outer_gap * 2);
+                    int initial_height          = MAX(150, work_area.height - settings.outer_gap * 2);
 
-                toplevel->window->logical_geometry = (Rectangle_Integer) {
-                    .x      = settings.outer_gap,
-                    .y      = settings.outer_gap,
-                    .width  = initial_width,
-                    .height = initial_height,
-                };
-            }
-
-            if (toplevel->requested_fullscreen) {
+                    toplevel->window->logical_geometry = (Rectangle_Integer) {
+                        .x      = work_area.x + settings.outer_gap,
+                        .y      = work_area.y + settings.outer_gap,
+                        .width  = initial_width,
+                        .height = initial_height,
+                    };
+                }
+            } else if (toplevel->requested_fullscreen) {
                 toplevel->window->mode = WINDOW_MODE_FULLSCREEN;
             }
 

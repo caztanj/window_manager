@@ -52,6 +52,7 @@ typedef struct gles2_texture_program {
     GLint uniform_y_inverted;
     GLint uniform_swap_red_blue;
     GLint uniform_force_opaque;
+    GLint uniform_tint;
 } Gles2_Texture_Program;
 
 typedef struct gles2_renderer_state {
@@ -197,6 +198,7 @@ static const char *gles2_texture_2d_fragment_source =
     "uniform float u_opacity;\n"
     "uniform float u_swap_red_blue;\n"
     "uniform float u_force_opaque;\n"
+    "uniform vec4 u_tint;\n"
     "varying vec2 v_texcoord;\n"
     "void main() {\n"
     "    vec4 color = texture2D(u_texture, v_texcoord);\n"
@@ -206,6 +208,7 @@ static const char *gles2_texture_2d_fragment_source =
     "    if (u_force_opaque > 0.5) {\n"
     "        color.a = 1.0;\n"
     "    }\n"
+    "    color *= u_tint;\n"
     "    gl_FragColor = color * u_opacity;\n"
     "}\n";
 
@@ -235,6 +238,7 @@ static void gles2_populate_texture_program(Gles2_Texture_Program *program, GLuin
     program->uniform_y_inverted    = glGetUniformLocation(program_id, "u_y_inverted");
     program->uniform_swap_red_blue = glGetUniformLocation(program_id, "u_swap_red_blue");
     program->uniform_force_opaque  = glGetUniformLocation(program_id, "u_force_opaque");
+    program->uniform_tint          = glGetUniformLocation(program_id, "u_tint");
 }
 
 static bool gles2_is_supported_compositor_format(u32 format) {
@@ -740,6 +744,19 @@ static void gles2_render_scene(const Scene_Command_Buffer *command_buffer, int v
                 }
 
                 glUniform1f(program->uniform_force_opaque, command->texture.force_opaque ? 1.0f : 0.0f);
+
+                if (program->uniform_tint >= 0) {
+                    if (command->has_tint) {
+                        float32 alpha = command->color.alpha;
+                        glUniform4f(program->uniform_tint,
+                                    command->color.red * alpha,
+                                    command->color.green * alpha,
+                                    command->color.blue * alpha,
+                                    alpha);
+                    } else {
+                        glUniform4f(program->uniform_tint, 1.0f, 1.0f, 1.0f, 1.0f);
+                    }
+                }
                 glEnableVertexAttribArray((GLuint)program->attribute_position);
                 glVertexAttribPointer((GLuint)program->attribute_position, 2, GL_FLOAT, GL_FALSE, 0, NULL);
                 glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);

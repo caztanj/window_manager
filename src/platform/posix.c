@@ -26,6 +26,33 @@ u64 platform_get_time_milliseconds(void) {
     return platform_get_time_nanoseconds() / 1000000ULL;
 }
 
+bool platform_format_local_clock(char *output, int output_capacity) {
+    if (output == NULL || output_capacity <= 0) return false;
+
+    time_t now = time(NULL);
+
+    if (now == (time_t)-1) {
+        output[0] = '\0';
+        return false;
+    }
+
+    struct tm local_time = { 0 };
+
+    if (localtime_r(&now, &local_time) == NULL) {
+        output[0] = '\0';
+        return false;
+    }
+
+    size_t written = strftime(output, (size_t)output_capacity, "%H:%M", &local_time);
+
+    if (written == 0) {
+        output[0] = '\0';
+        return false;
+    }
+
+    return true;
+}
+
 char *platform_get_config_directory(Allocator allocator) {
     const char *xdg_config_home = getenv("XDG_CONFIG_HOME");
 
