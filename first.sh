@@ -11,6 +11,8 @@ allow_drm=1
 allow_udev=1
 allow_freetype=1
 allow_pam=1
+allow_libpng=1
+allow_libeditor=1
 
 for argument in "$@"; do
     case "$argument" in
@@ -32,8 +34,14 @@ for argument in "$@"; do
         --no-pam)
             allow_pam=0
             ;;
+        --no-libpng)
+            allow_libpng=0
+            ;;
+        --no-libeditor)
+            allow_libeditor=0
+            ;;
         *)
-            printf "Usage: %s [debug|release] [--no-nested] [--no-drm] [--no-udev] [--no-freetype] [--no-pam]\n" "$0" >&2
+            printf "Usage: %s [debug|release] [--no-nested] [--no-drm] [--no-udev] [--no-freetype] [--no-pam] [--no-libpng] [--no-libeditor]\n" "$0" >&2
             exit 1
             ;;
     esac
@@ -137,11 +145,19 @@ enable_drm=0
 enable_udev=0
 enable_freetype=0
 enable_pam=0
+enable_libpng=0
+enable_libeditor=0
 
 if [ "$allow_freetype" -eq 1 ] && has_header "ft2build.h" && has_header "fontconfig/fontconfig.h"; then
     enable_freetype=1
     define_flags="$define_flags -DWINDOW_MANAGER_ENABLE_FREETYPE=1"
     link_libraries="$link_libraries -lfreetype -lfontconfig"
+fi
+
+if [ "$allow_libpng" -eq 1 ] && has_header "png.h"; then
+    enable_libpng=1
+    define_flags="$define_flags -DWINDOW_MANAGER_ENABLE_LIBPNG=1"
+    link_libraries="$link_libraries -lpng"
 fi
 
 if [ "$allow_pam" -eq 1 ] && has_header "security/pam_appl.h"; then
@@ -224,8 +240,54 @@ if [ "$enable_nested" -eq 1 ]; then
     extra_objects="$extra_objects $output_directory/nested_wayland_host.o"
 fi
 
-printf "Building window_manager %s (%s, os=%s, nested=%d, drm=%d, udev=%d, freetype=%d, pam=%d)\n" \
-    "$window_manager_version" "$mode" "$operating_system" "$enable_nested" "$enable_drm" "$enable_udev" "$enable_freetype" "$enable_pam"
+editor_directory="${EDITOR_DIRECTORY:-../editor}"
+
+if [ "$allow_libeditor" -eq 1 ] && [ -f "$editor_directory/include/editor.h" ] && [ -f "$editor_directory/src/lib.c" ]; then
+    enable_libeditor=1
+    define_flags="$define_flags -DWINDOW_MANAGER_ENABLE_LIBEDITOR=1"
+    include_flags="$include_flags -I$editor_directory/include"
+
+    libeditor_archive_path="$output_directory/libeditor.a"
+    libeditor_object_path="$output_directory/libeditor.o"
+    libeditor_localized_object_path="$output_directory/libeditor_localized.o"
+    libeditor_stamp_path="$output_directory/libeditor.stamp"
+    libeditor_stamp_value="$compiler|$optimization_flags|$editor_directory"
+    rebuild_libeditor=0
+
+    if [ ! -f "$libeditor_archive_path" ] || [ ! -f "$libeditor_stamp_path" ]; then
+        rebuild_libeditor=1
+    elif [ "$(cat "$libeditor_stamp_path")" != "$libeditor_stamp_value" ]; then
+        rebuild_libeditor=1
+    elif [ "$editor_directory/src/lib.c" -nt "$libeditor_archive_path" ] || [ "$editor_directory/include/editor.h" -nt "$libeditor_archive_path" ]; then
+        rebuild_libeditor=1
+    fi
+
+    if [ "$rebuild_libeditor" -eq 1 ]; then
+        # shellcheck disable=SC2086
+        "$compiler" -c "$editor_directory/src/lib.c" -o "$libeditor_object_path" \
+            $optimization_flags -fPIC -fvisibility=hidden \
+            -DEDITOR_BUILDING_LIBRARY -DEDITOR_SHARED -DEDITOR_VERSION=\"1\" \
+            -I"$editor_directory/include" -Wall -Wextra -pedantic -std=c11 -pthread
+
+        if [ "$operating_system" = "Darwin" ]; then
+            ld -r -exported_symbol '_editor_*' "$libeditor_object_path" -o "$libeditor_localized_object_path"
+        elif command -v objcopy >/dev/null 2>&1; then
+            objcopy --localize-hidden "$libeditor_object_path" "$libeditor_localized_object_path"
+        else
+            cp "$libeditor_object_path" "$libeditor_localized_object_path"
+        fi
+
+        rm -f "$libeditor_archive_path"
+        ar rcs "$libeditor_archive_path" "$libeditor_localized_object_path"
+        rm -f "$libeditor_object_path" "$libeditor_localized_object_path"
+        printf "%s" "$libeditor_stamp_value" > "$libeditor_stamp_path"
+    fi
+
+    extra_objects="$extra_objects $libeditor_archive_path"
+fi
+
+printf "Building window_manager %s (%s, os=%s, nested=%d, drm=%d, udev=%d, freetype=%d, pam=%d, libpng=%d, libeditor=%d)\n" \
+    "$window_manager_version" "$mode" "$operating_system" "$enable_nested" "$enable_drm" "$enable_udev" "$enable_freetype" "$enable_pam" "$enable_libpng" "$enable_libeditor"
 
 # shellcheck disable=SC2086
 "$compiler" src/main.c \

@@ -80,6 +80,7 @@ static void print_cli_usage(const char *program_name) {
     printf("  Mod + Return              Spawn terminal\n");
     printf("  Mod + Q                   Close focused window\n");
     printf("  Mod + Shift + L           Lock screen\n");
+    printf("  Mod + D                   Toggle application launcher\n");
     printf("  Mod + Shift + E           Quit compositor\n");
     printf("  Mod + J / K               Focus next / previous window\n");
     printf("  Mod + Shift + J / K       Swap tiled window down / up\n");

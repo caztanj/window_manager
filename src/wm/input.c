@@ -185,12 +185,39 @@ void window_manager_handle_key_event(u32 time_milliseconds, u32 evdev_keycode, b
             return;
         }
 
+        if (launcher_is_open()) {
+            if (pressed) {
+                int virtual_terminal = virtual_terminal_from_keysym(keysym);
+
+                if (virtual_terminal > 0 && active_backend != NULL && active_backend->switch_virtual_terminal != NULL) {
+                    active_backend->switch_virtual_terminal(virtual_terminal);
+                    xkb_state_update_key(wayland_state->xkb_state, xkb_keycode, XKB_KEY_DOWN);
+                    return;
+                }
+
+                u32 active_modifiers = input_get_active_modifier_mask();
+                u32 base_keysym      = input_get_base_keysym(xkb_keycode, keysym);
+                Action_Id action_id  = find_action_for_key_event(active_modifiers, base_keysym);
+
+                if (action_id == ACTION_LOCK_SCREEN || action_id == ACTION_TOGGLE_LAUNCHER) {
+                    execute_keybinding_for_key_event(active_modifiers, base_keysym);
+                } else {
+                    launcher_handle_key_press(xkb_keycode, keysym, active_modifiers);
+                }
+            } else {
+                launcher_handle_key_release(xkb_keycode);
+            }
+
+            xkb_state_update_key(wayland_state->xkb_state, xkb_keycode, pressed ? XKB_KEY_DOWN : XKB_KEY_UP);
+            return;
+        }
+
         if (pressed) {
             consumed = input_handle_compositor_keybinding(xkb_keycode, keysym);
         }
 
         xkb_state_update_key(wayland_state->xkb_state, xkb_keycode, pressed ? XKB_KEY_DOWN : XKB_KEY_UP);
-    } else if (lock_screen_is_locked()) {
+    } else if (lock_screen_is_locked() || launcher_is_open()) {
         return;
     }
 
@@ -208,7 +235,7 @@ void window_manager_handle_host_modifiers(u32 depressed, u32 latched, u32 locked
 
     xkb_state_update_mask(wayland_state->xkb_state, depressed, latched, locked, 0, 0, group);
 
-    if (lock_screen_is_locked()) {
+    if (lock_screen_is_locked() || launcher_is_open()) {
         backend_schedule_all_outputs();
         return;
     }
@@ -273,6 +300,11 @@ static void input_update_pointer_position_internal(u32 time_milliseconds) {
 
     if (lock_screen_is_locked()) {
         backend_schedule_all_outputs();
+        return;
+    }
+
+    if (launcher_is_open()) {
+        launcher_handle_pointer_motion(backend_get_primary_output(), input_state->pointer_x, input_state->pointer_y);
         return;
     }
 
@@ -341,6 +373,20 @@ void window_manager_handle_pointer_motion_relative(u32 time_milliseconds, float6
 
 void window_manager_handle_pointer_button(u32 time_milliseconds, u32 button_code, bool pressed) {
     if (lock_screen_is_locked()) return;
+
+    if (launcher_is_open()) {
+        Output *output = backend_get_primary_output();
+
+        if (pressed && button_code == BTN_LEFT && !launcher_is_scrollbar_dragging() &&
+            bar_hit_test_launcher_button(output, (int)input_state->pointer_x, (int)input_state->pointer_y)) {
+            launcher_close();
+        } else {
+            launcher_handle_pointer_button(output, input_state->pointer_x, input_state->pointer_y, button_code, pressed);
+        }
+
+        return;
+    }
+
     if (!pressed && input_state->grab_mode != INTERACTIVE_GRAB_NONE) {
         input_state->grab_mode         = INTERACTIVE_GRAB_NONE;
         input_state->grabbed_window_id = 0;
@@ -356,7 +402,13 @@ void window_manager_handle_pointer_button(u32 time_milliseconds, u32 button_code
     }
 
     if (pressed && button_code == BTN_LEFT && !bar_active_workspace_has_fullscreen()) {
-        Output *output        = backend_get_primary_output();
+        Output *output = backend_get_primary_output();
+
+        if (bar_hit_test_launcher_button(output, (int)input_state->pointer_x, (int)input_state->pointer_y)) {
+            launcher_toggle();
+            return;
+        }
+
         int clicked_workspace = bar_hit_test_workspace(output, (int)input_state->pointer_x, (int)input_state->pointer_y);
 
         if (clicked_workspace >= 0) {
@@ -399,6 +451,11 @@ void window_manager_handle_pointer_button(u32 time_milliseconds, u32 button_code
 
 void window_manager_handle_pointer_axis(u32 time_milliseconds, bool horizontal, float64 delta_value) {
     if (lock_screen_is_locked()) return;
+
+    if (launcher_is_open()) {
+        launcher_handle_pointer_axis(backend_get_primary_output(), horizontal, delta_value);
+        return;
+    }
 
     wayland_seat_send_pointer_axis(time_milliseconds, horizontal, delta_value);
 }

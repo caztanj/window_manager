@@ -460,12 +460,27 @@ static void bar_emit_text(Scene_Command_Buffer *output_buffer, const Bar_Font_At
     bar_emit_text_at_baseline(output_buffer, atlas, text, origin_x, baseline_y, bitmap_scale, color);
 }
 
-static Rectangle_Integer bar_get_workspace_slot_rectangle(int workspace_index, int bar_height) {
+static Rectangle_Integer bar_get_launcher_button_rectangle(int bar_height) {
     const int left_padding = 8;
-    const int slot_width   = 26;
-    const int slot_gap     = 4;
-    int slot_height        = clamp_integer(bar_height - 6, 12, bar_height);
-    int slot_y             = (bar_height - slot_height) / 2;
+    const int button_width = 26;
+    int button_height      = clamp_integer(bar_height - 6, 12, bar_height);
+    int button_y           = (bar_height - button_height) / 2;
+
+    return (Rectangle_Integer) {
+        .x      = left_padding,
+        .y      = button_y,
+        .width  = button_width,
+        .height = button_height,
+    };
+}
+
+static Rectangle_Integer bar_get_workspace_slot_rectangle(int workspace_index, int bar_height) {
+    Rectangle_Integer launcher_button = bar_get_launcher_button_rectangle(bar_height);
+    const int left_padding            = launcher_button.x + launcher_button.width + 10;
+    const int slot_width              = 26;
+    const int slot_gap                = 4;
+    int slot_height                   = clamp_integer(bar_height - 6, 12, bar_height);
+    int slot_y                        = (bar_height - slot_height) / 2;
 
     return (Rectangle_Integer) {
         .x      = left_padding + workspace_index * (slot_width + slot_gap),
@@ -473,6 +488,16 @@ static Rectangle_Integer bar_get_workspace_slot_rectangle(int workspace_index, i
         .width  = slot_width,
         .height = slot_height,
     };
+}
+
+bool bar_hit_test_launcher_button(const Output *output, int x, int y) {
+    int bar_height = layout_get_effective_bar_height(output);
+
+    if (bar_height <= 0 || y < 0 || y >= bar_height) {
+        return false;
+    }
+
+    return rectangle_integer_contains_point(bar_get_launcher_button_rectangle(bar_height), x, y);
 }
 
 int bar_hit_test_workspace(const Output *output, int x, int y) {
@@ -537,6 +562,54 @@ void bar_emit_to_scene(Output *output, Scene_Command_Buffer *output_buffer) {
         },
         .color   = settings.bar_border_color,
         .opacity = 1.0f,
+    });
+
+    /* Application launcher button (3x3 squares icon). */
+    Rectangle_Integer launcher_button = bar_get_launcher_button_rectangle(bar_height);
+    bool launcher_open                = launcher_is_open();
+    Color_Rgba launcher_background    = launcher_open ? settings.workspace_active_color : color_rgba_from_hex_u32(0x2A303EFF);
+    Color_Rgba launcher_icon_color    = launcher_open ? settings.bar_active_text_color : settings.bar_text_color;
+
+    scene_push_command(output_buffer, (Scene_Command) {
+        .kind          = SCENE_COMMAND_SOLID_RECTANGLE,
+        .rectangle     = rectangle_float_from_integer(launcher_button),
+        .color         = launcher_background,
+        .opacity       = 1.0f,
+        .corner_radius = 5.0f,
+    });
+
+    const float32 square_size = 3.0f;
+    const float32 square_gap  = 2.0f;
+    const float32 grid_span   = square_size * 3.0f + square_gap * 2.0f;
+    float32 icon_origin_x     = (float32)launcher_button.x + ((float32)launcher_button.width - grid_span) * 0.5f;
+    float32 icon_origin_y     = (float32)launcher_button.y + ((float32)launcher_button.height - grid_span) * 0.5f;
+
+    for (int row = 0; row < 3; row++) {
+        for (int column = 0; column < 3; column++) {
+            scene_push_command(output_buffer, (Scene_Command) {
+                .kind      = SCENE_COMMAND_SOLID_RECTANGLE,
+                .rectangle = {
+                    .x      = icon_origin_x + (float32)column * (square_size + square_gap),
+                    .y      = icon_origin_y + (float32)row * (square_size + square_gap),
+                    .width  = square_size,
+                    .height = square_size,
+                },
+                .color     = launcher_icon_color,
+                .opacity   = 1.0f,
+            });
+        }
+    }
+
+    scene_push_command(output_buffer, (Scene_Command) {
+        .kind      = SCENE_COMMAND_SOLID_RECTANGLE,
+        .rectangle = {
+            .x      = (float32)(launcher_button.x + launcher_button.width + 5),
+            .y      = (float32)(launcher_button.y + 2),
+            .width  = 1.0f,
+            .height = (float32)MAX(1, launcher_button.height - 4),
+        },
+        .color     = settings.bar_border_color,
+        .opacity   = 1.0f,
     });
 
     Color_Rgba occupied_background = color_rgba_from_hex_u32(0x2A303EFF);

@@ -158,7 +158,7 @@ static void wayland_seat_get_keyboard_request(struct wl_client *client, struct w
         wl_keyboard_send_repeat_info(keyboard_resource, 25, 400);
     }
 
-    if (!lock_screen_is_locked() && wayland_state->keyboard_focus != NULL && wayland_state->keyboard_focus->resource != NULL &&
+    if (!lock_screen_is_locked() && !launcher_is_open() && wayland_state->keyboard_focus != NULL && wayland_state->keyboard_focus->resource != NULL &&
         wl_resource_get_client(wayland_state->keyboard_focus->resource) == client) {
         struct wl_array empty_keys;
         wl_array_init(&empty_keys);

@@ -75,6 +75,7 @@ static void nested_on_key(void *user_data, u32 time_milliseconds, u32 evdev_keyc
 static void nested_on_keyboard_leave(void *user_data) {
     UNUSED(user_data);
     lock_screen_cancel_key_repeat();
+    launcher_cancel_key_repeat();
 }
 
 static void nested_on_modifiers(void *user_data, u32 depressed, u32 latched, u32 locked, u32 group) {

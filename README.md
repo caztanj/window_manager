@@ -8,7 +8,7 @@ Requires a C11 compiler (`cc`) and `wayland-scanner`. `first.sh` detects install
 
 - **Linux:** `wayland-server`, `wayland-client`, `wayland-egl`, `libdrm`, `gbm`, `EGL`, `GLESv2`, `libinput`, `libseat`, `libudev`, `xkbcommon`, `freetype2`, `fontconfig`, `pam`.
 - **OpenBSD:** `wayland`, `seatd`, `libinput-openbsd`, `libxkbcommon` (optionally `libudev-openbsd`), Xenocara (`/usr/X11R6`) DRM/Mesa/EGL/GLES2/FreeType/Fontconfig headers, and native BSD Authentication (`<bsd_auth.h>`). For DRM/KMS, enable `seatd` (`rcctl enable seatd && rcctl start seatd`) and add your user to `_seatd`.
-- **Optional font:** `Fira Code` for the top bar. If unavailable, Fontconfig falls back to the system monospace font.
+- **Optional:** `Fira Code` for the top bar (falls back to the system monospace font), `libpng` for PNG application icons in the launcher, and `libeditor` (`EDITOR_DIRECTORY` or `../editor`) for the launcher search input.
 
 ```sh
 ./first.sh debug
@@ -24,6 +24,8 @@ Optional build flags:
 - `--no-udev`: build DRM/KMS with `libinput_path_create_context` instead of `libudev`
 - `--no-freetype`: disable FreeType/Fontconfig text rendering (uses built-in fallback glyphs)
 - `--no-pam`: disable PAM authentication on Linux/BSD
+- `--no-libpng`: disable PNG icon loading in the application launcher
+- `--no-libeditor`: build without `libeditor` for the launcher search box
 
 ## Usage
 
@@ -45,6 +47,7 @@ window_manager [options]
 - `Mod + Return`: spawn terminal
 - `Mod + Q`: close focused window
 - `Mod + Shift + L`: lock screen (unlock with OS login password via PAM or BSD Auth)
+- `Mod + D`: toggle application launcher
 - `Mod + Shift + E`: quit compositor
 - `Mod + J` / `Mod + K`: focus next / previous window
 - `Mod + Shift + J` / `Mod + Shift + K`: swap focused tiled window down / up
@@ -81,7 +84,7 @@ Alt+T = spawn_terminal
 
 Modifiers: `Mod`, `Super`, `Ctrl`, `Alt`, `Shift`. Separate multiple shortcuts for one action with spaces or commas, or use `none` to unbind.
 
-Actions: `spawn_terminal`, `close_window`, `lock_screen`, `quit`, `focus_next`, `focus_previous`, `swap_next`, `swap_previous`, `promote_to_master`, `shrink_master`, `grow_master`, `toggle_floating`, `toggle_fullscreen`, `switch_workspace_1`–`switch_workspace_10`, `move_to_workspace_1`–`move_to_workspace_10`.
+Actions: `spawn_terminal`, `close_window`, `lock_screen`, `toggle_launcher`, `quit`, `focus_next`, `focus_previous`, `swap_next`, `swap_previous`, `promote_to_master`, `shrink_master`, `grow_master`, `toggle_floating`, `toggle_fullscreen`, `switch_workspace_1`–`switch_workspace_10`, `move_to_workspace_1`–`move_to_workspace_10`.
 
 ## Layout
 

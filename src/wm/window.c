@@ -171,7 +171,7 @@ void window_focus(Managed_Window *target_window) {
     Managed_Window *previous_window = window_get_focused();
 
     if (previous_window == target_window) {
-        if (target_window != NULL && target_window->surface != NULL && !lock_screen_is_locked()) {
+        if (target_window != NULL && target_window->surface != NULL && !lock_screen_is_locked() && !launcher_is_open()) {
             wayland_seat_set_keyboard_focus(target_window->surface);
         }
 
@@ -201,7 +201,7 @@ void window_focus(Managed_Window *target_window) {
     if (target_window != NULL && target_window->mapped) {
         wayland_xdg_toplevel_send_configure_for_window(target_window, true);
 
-        if (!lock_screen_is_locked()) {
+        if (!lock_screen_is_locked() && !launcher_is_open()) {
             wayland_seat_set_keyboard_focus(target_window->surface);
         }
     } else {

@@ -389,6 +389,7 @@ bool lock_screen_is_caps_lock_active(void) {
 void lock_screen_lock(void) {
     if (lock_state->locked) return;
 
+    launcher_close();
     lock_stop_key_repeat();
     lock_cleanup_authentication_handle();
     lock_clear_password_buffer();

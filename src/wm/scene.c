@@ -67,7 +67,7 @@ bool window_manager_update_visual_state(float64 delta_seconds) {
         window_state->workspaces[i].visual_offset_x = 0.0f;
     }
 
-    return false;
+    return launcher_update_scroll_animation(delta_seconds);
 }
 
 static void scene_emit_surface_tree(Scene_Command_Buffer *buffer, Wayland_Surface *surface, float32 origin_x, float32 origin_y, float32 opacity) {
@@ -279,6 +279,10 @@ void scene_build_for_output(Output *output, Scene_Command_Buffer *output_buffer)
     }
 
     scene_emit_active_popups(output_buffer);
+
+    if (launcher_is_open()) {
+        launcher_emit_to_scene(output, output_buffer);
+    }
 
     float32 cursor_x = 0.0f;
     float32 cursor_y = 0.0f;
