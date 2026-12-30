@@ -66,6 +66,11 @@ bool wayland_server_initialize(void) {
         return false;
     }
 
+    if (!wayland_presentation_initialize()) {
+        fprintf(stderr, "Error: failed to initialize wp_presentation\n");
+        return false;
+    }
+
     wayland_state->clock_timer_source = wl_event_loop_add_timer(wayland_state->event_loop, wayland_clock_timer_callback, NULL);
 
     if (wayland_state->clock_timer_source != NULL) {
@@ -97,6 +102,7 @@ void wayland_server_shutdown(void) {
     }
 
     wayland_dmabuf_shutdown();
+    wayland_presentation_shutdown();
     wayland_seat_shutdown();
     wayland_xdg_shell_shutdown();
     wayland_compositor_shutdown();

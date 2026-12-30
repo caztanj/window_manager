@@ -147,6 +147,7 @@ bool launcher_update_scroll_animation(float64 delta_seconds);
 #include "wayland/wayland_xdg_shell.c"
 #include "wayland/wayland_seat.c"
 #include "wayland/wayland_output.c"
+#include "wayland/wayland_presentation.c"
 #include "wayland/wayland_server.c"
 
 #include "renderers/gles2.c"

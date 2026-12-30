@@ -11,6 +11,7 @@ struct output {
     bool enabled;
     void *backend_data;
     struct wl_global *wayland_output_global;
+    struct wl_list in_flight_presentation_feedbacks;
 };
 
 ARRAY_OF(Output *, output_pointer, Output_Pointer)
@@ -29,6 +30,7 @@ struct display_backend {
     const char *name;
     const char *label;
     bool default_modifier_is_alt;
+    bool defers_presentation_completion;
     Backend_Initialize_Procedure initialize;
     Backend_Shutdown_Procedure shutdown;
     Backend_Get_Egl_Display_Procedure get_egl_display;
@@ -98,6 +100,7 @@ Output *backend_register_output(const char *name, int width, int height, int ref
     output->needs_repaint               = true;
     output->enabled                     = true;
     output->backend_data                = backend_data;
+    wl_list_init(&output->in_flight_presentation_feedbacks);
 
     snprintf(output->name, sizeof(output->name), "%s", (name != NULL && name[0] != '\0') ? name : "OUTPUT-1");
 

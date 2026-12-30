@@ -6,6 +6,7 @@ void wayland_seat_clear_surface_touch_focus(Wayland_Surface *surface);
 void wayland_seat_cancel_drag_for_surface(Wayland_Surface *surface);
 void wayland_output_send_surface_enter(Wayland_Surface *surface, Output *output);
 void wayland_output_send_surface_leave(Wayland_Surface *surface, Output *output);
+void wayland_presentation_discard_feedback_list(struct wl_list *feedback_list);
 
 static bool wayland_region_rectangles_intersect(Rectangle_Integer a, Rectangle_Integer b) {
     return a.x < b.x + b.width &&
@@ -180,6 +181,7 @@ static void wayland_surface_state_initialize(Wayland_Surface_State *state) {
     state->buffer_transform = WL_OUTPUT_TRANSFORM_NORMAL;
     wl_list_init(&state->frame_callbacks);
     wl_list_init(&state->release_callbacks);
+    wl_list_init(&state->presentation_feedbacks);
 }
 
 static void wayland_surface_state_clear_buffer(Wayland_Surface_State *state) {
@@ -195,6 +197,7 @@ static void wayland_surface_state_reset(Wayland_Surface_State *state) {
     wayland_surface_state_clear_buffer(state);
     wayland_callback_list_destroy(&state->frame_callbacks);
     wayland_callback_list_destroy(&state->release_callbacks);
+    wayland_presentation_discard_feedback_list(&state->presentation_feedbacks);
     state->has_new_buffer           = false;
     state->buffer_x                 = 0;
     state->buffer_y                 = 0;
@@ -276,6 +279,15 @@ static void wayland_surface_state_merge_into(Wayland_Surface_State *destination,
         wayland_callback_list_fire_done(&destination->release_callbacks, 0);
         wl_list_insert_list(destination->release_callbacks.prev, &source->release_callbacks);
         wl_list_init(&source->release_callbacks);
+    }
+
+    if (!wl_list_empty(&source->presentation_feedbacks) || source->has_new_buffer) {
+        wayland_presentation_discard_feedback_list(&destination->presentation_feedbacks);
+
+        if (!wl_list_empty(&source->presentation_feedbacks)) {
+            wl_list_insert_list(destination->presentation_feedbacks.prev, &source->presentation_feedbacks);
+            wl_list_init(&source->presentation_feedbacks);
+        }
     }
 }
 
@@ -584,6 +596,17 @@ static void wayland_surface_apply_state(Wayland_Surface *surface, Wayland_Surfac
         wl_list_init(&state->frame_callbacks);
     }
 
+    wayland_presentation_discard_feedback_list(&surface->committed_presentation_feedbacks);
+
+    if (surface->mapped) {
+        if (!wl_list_empty(&state->presentation_feedbacks)) {
+            wl_list_insert_list(surface->committed_presentation_feedbacks.prev, &state->presentation_feedbacks);
+            wl_list_init(&state->presentation_feedbacks);
+        }
+    } else {
+        wayland_presentation_discard_feedback_list(&state->presentation_feedbacks);
+    }
+
     if (surface->mapped) {
         wayland_surface_update_entered_output(surface, backend_get_primary_output());
     } else {
@@ -642,6 +665,7 @@ static void wayland_surface_destroy_handler(struct wl_resource *resource) {
     wayland_callback_list_destroy(&surface->pending_frame_callbacks);
     wayland_callback_list_destroy(&surface->active_frame_callbacks);
     wayland_callback_list_destroy(&surface->current_release_callbacks);
+    wayland_presentation_discard_feedback_list(&surface->committed_presentation_feedbacks);
 
     wayland_surface_release_current_buffer(surface);
     renderer_destroy_texture(&surface->texture);
@@ -893,6 +917,7 @@ static void wayland_compositor_create_surface_request(struct wl_client *client, 
     wl_list_init(&surface->pending_frame_callbacks);
     wl_list_init(&surface->active_frame_callbacks);
     wl_list_init(&surface->current_release_callbacks);
+    wl_list_init(&surface->committed_presentation_feedbacks);
     wl_list_init(&surface->subsurfaces_below);
     wl_list_init(&surface->subsurfaces_above);
     wl_list_init(&surface->pending_subsurfaces_below);

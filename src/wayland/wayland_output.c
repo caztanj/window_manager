@@ -1,4 +1,5 @@
 void wayland_surface_send_preferred_buffer_properties(Wayland_Surface *surface, Output *output);
+void wayland_presentation_discard_output_feedbacks(Output *output);
 
 static void wayland_output_client_destroy_handler(struct wl_resource *resource) {
     Wayland_Output_Client *output_client = wl_resource_get_user_data(resource);
@@ -131,6 +132,8 @@ void wayland_output_notify_mode_changed(Output *output) {
 
 void wayland_output_remove(Output *output) {
     if (output == NULL) return;
+
+    wayland_presentation_discard_output_feedbacks(output);
 
     Wayland_Surface *surface = NULL;
 

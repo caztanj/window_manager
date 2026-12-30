@@ -86,6 +86,8 @@ static void scene_emit_surface_tree(Scene_Command_Buffer *buffer, Wayland_Surfac
     }
 
     if (surface->mapped && surface->texture.valid && surface->width > 0 && surface->height > 0) {
+        surface->rendered_in_current_frame = true;
+
         float32 draw_x = origin_x + (float32)surface->buffer_offset_x;
         float32 draw_y = origin_y + (float32)surface->buffer_offset_y;
 
@@ -226,6 +228,8 @@ void scene_emit_cursor(Scene_Command_Buffer *buffer, float32 cursor_x, float32 c
     Wayland_Surface *cursor_surface = wayland_state->cursor_surface;
 
     if (cursor_surface != NULL && cursor_surface->mapped && cursor_surface->texture.valid) {
+        cursor_surface->rendered_in_current_frame = true;
+
         scene_push_command(buffer, (Scene_Command) {
             .kind             = SCENE_COMMAND_SURFACE_TEXTURE,
             .rectangle        = {

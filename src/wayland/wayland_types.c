@@ -8,6 +8,7 @@
 #include "xdg-shell-server-protocol.h"
 #include "linux-dmabuf-v1-server-protocol.h"
 #include "xdg-decoration-unstable-v1-server-protocol.h"
+#include "presentation-time-server-protocol.h"
 
 #define MAXIMUM_DMABUF_PLANES 4
 #define MAXIMUM_PENDING_XDG_CONFIGURES 64
@@ -80,6 +81,11 @@ typedef struct wayland_frame_callback {
     struct wl_resource *resource;
 } Wayland_Frame_Callback;
 
+typedef struct wayland_presentation_feedback {
+    struct wl_list link;
+    struct wl_resource *resource;
+} Wayland_Presentation_Feedback;
+
 typedef struct wayland_region_data {
     Rectangle_Integer rectangles[MAXIMUM_REGION_RECTANGLES];
     int rectangle_count;
@@ -111,6 +117,7 @@ typedef struct wayland_surface_state {
     Wayland_Region_Data opaque_region;
     struct wl_list frame_callbacks;
     struct wl_list release_callbacks;
+    struct wl_list presentation_feedbacks;
 } Wayland_Surface_State;
 
 typedef struct wayland_subsurface {
@@ -160,6 +167,8 @@ struct wayland_surface {
     struct wl_list pending_frame_callbacks;
     struct wl_list active_frame_callbacks;
     struct wl_list current_release_callbacks;
+    struct wl_list committed_presentation_feedbacks;
+    bool rendered_in_current_frame;
 
     struct wl_list subsurfaces_below;
     struct wl_list subsurfaces_above;
@@ -357,6 +366,7 @@ struct wayland_state {
     struct wl_global *xdg_wm_base_global;
     struct wl_global *xdg_decoration_global;
     struct wl_global *dmabuf_global;
+    struct wl_global *presentation_global;
     struct wl_global *seat_global;
     struct wl_global *data_device_manager_global;
 

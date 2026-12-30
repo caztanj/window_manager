@@ -47,6 +47,9 @@ struct wl_client *wayland_xdg_get_popup_grab_client(void);
 void wayland_xdg_reconstrain_reactive_popups_for_toplevel(Wayland_Xdg_Toplevel *toplevel);
 void wayland_xdg_toplevel_send_configure_for_window_forced(Managed_Window *window, bool activated);
 void wayland_send_frame_callbacks(u32 time_milliseconds);
+void wayland_presentation_queue_rendered_feedbacks(Output *output);
+void wayland_presentation_finish_output_frame(Output *output, u64 timestamp_nanoseconds, u32 refresh_nanoseconds, u64 sequence, u32 flags);
+void wayland_presentation_discard_output_feedbacks(Output *output);
 
 bool input_is_window_resizing(const Managed_Window *window) {
     if (window == NULL || input_state == NULL) return false;
@@ -806,11 +809,27 @@ void window_manager_handle_output_frame(Output *output) {
 
     output->needs_repaint = false;
 
+    Wayland_Surface *surface = NULL;
+
+    wl_list_for_each(surface, &wayland_state->surfaces, link) {
+        surface->rendered_in_current_frame = false;
+    }
+
     Scene_Command_Buffer command_buffer = { 0 };
     scene_build_for_output(output, &command_buffer);
     renderer_render_scene(&command_buffer, output->width, output->height);
 
-    active_backend->end_output_frame(output);
+    wayland_presentation_queue_rendered_feedbacks(output);
+
+    bool frame_ended = active_backend->end_output_frame(output);
+
+    if (!frame_ended) {
+        wayland_presentation_discard_output_feedbacks(output);
+    } else if (!active_backend->defers_presentation_completion) {
+        u64 presented_nanoseconds = platform_get_time_nanoseconds();
+        u32 refresh_nanoseconds   = (output->refresh_millihertz > 0) ? (u32)(1000000000000ULL / (u64)output->refresh_millihertz) : 0;
+        wayland_presentation_finish_output_frame(output, presented_nanoseconds, refresh_nanoseconds, 0, 0);
+    }
 
     wayland_send_frame_callbacks((u32)(now_nanoseconds / 1000000ULL));
 

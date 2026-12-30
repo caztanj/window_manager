@@ -173,9 +173,6 @@ static void drm_backend_schedule_output_frame(Output *output) {
 
 static void drm_page_flip_handler(int file_descriptor, unsigned int frame, unsigned int seconds, unsigned int microseconds, void *user_data) {
     UNUSED(file_descriptor);
-    UNUSED(frame);
-    UNUSED(seconds);
-    UNUSED(microseconds);
 
     Drm_Output_Data *output_data = user_data;
 
@@ -186,6 +183,19 @@ static void drm_page_flip_handler(int file_descriptor, unsigned int frame, unsig
     output_data->current_buffer_object = output_data->next_buffer_object;
     output_data->next_buffer_object    = NULL;
     output_data->page_flip_pending     = false;
+
+    bool has_hardware_timestamp = (seconds != 0 || microseconds != 0);
+    u64 timestamp_nanoseconds   = has_hardware_timestamp
+        ? ((u64)seconds * 1000000000ULL + (u64)microseconds * 1000ULL)
+        : platform_get_time_nanoseconds();
+    u32 refresh_nanoseconds     = (output_data->output->refresh_millihertz > 0)
+        ? (u32)(1000000000000ULL / (u64)output_data->output->refresh_millihertz)
+        : 0;
+    u32 presentation_flags      = WP_PRESENTATION_FEEDBACK_KIND_VSYNC |
+                                  WP_PRESENTATION_FEEDBACK_KIND_HW_COMPLETION |
+                                  (has_hardware_timestamp ? WP_PRESENTATION_FEEDBACK_KIND_HW_CLOCK : 0);
+
+    wayland_presentation_finish_output_frame(output_data->output, timestamp_nanoseconds, refresh_nanoseconds, (u64)frame, presentation_flags);
 
     if (output_data->output->needs_repaint) {
         drm_backend_schedule_output_frame(output_data->output);
@@ -937,6 +947,9 @@ static bool drm_backend_end_output_frame(Output *output) {
 
         output_data->current_buffer_object = front_buffer_object;
         output_data->needs_modeset         = false;
+
+        u32 refresh_nanoseconds = (output->refresh_millihertz > 0) ? (u32)(1000000000000ULL / (u64)output->refresh_millihertz) : 0;
+        wayland_presentation_finish_output_frame(output, platform_get_time_nanoseconds(), refresh_nanoseconds, 0, WP_PRESENTATION_FEEDBACK_KIND_VSYNC);
         return true;
     }
 
@@ -964,10 +977,11 @@ static bool drm_backend_switch_virtual_terminal(int terminal_number) {
 }
 
 static const Display_Backend drm_kms_backend = {
-    .name                    = "drm",
-    .label                   = "DRM/KMS (libseat + GBM)",
-    .default_modifier_is_alt = false,
-    .initialize              = drm_backend_initialize,
+    .name                           = "drm",
+    .label                          = "DRM/KMS (libseat + GBM)",
+    .default_modifier_is_alt        = false,
+    .defers_presentation_completion = true,
+    .initialize                     = drm_backend_initialize,
     .shutdown                = drm_backend_shutdown,
     .get_egl_display         = drm_backend_get_egl_display,
     .get_egl_context         = drm_backend_get_egl_context,
