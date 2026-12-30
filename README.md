@@ -103,6 +103,7 @@ Protocols advertised by the compositor:
 | `linux-dmabuf-v1` | `zwp_linux_dmabuf_v1` | 5 | DMA-BUF import, `create`/`create_immed`, deduplicated legacy format/modifier events (v1–v3), format table/tranche feedback (v4+), full v5 validation (uniform modifiers across planes, format/dimension/plane/bounds checks, `INTERLACED` rejection), expanded RGB/10-bit/YUV formats |
 | `presentation-time` | `wp_presentation` | 1 | `CLOCK_MONOTONIC` presentation clock, `wp_presentation_feedback` (`sync_output`, `presented`, `discarded`, DRM page-flip timestamps/sequence/flags) |
 | `viewporter` | `wp_viewporter` | 1 | Surface cropping (`set_source`) and scaling (`set_destination`) with `buffer_scale`/`buffer_transform` ordering and full error validation |
+| `tablet-v2` | `zwp_tablet_manager_v2` | 2 | Tablets (`name`, `id`, `path`, v2 `bustype`), tools (all axes, buttons, `set_cursor` with role validation & hotspot offset, pointer-emulation fallback), pads (groups, modes, `mode_switch`, buttons, rings, strips, v2 dials, `set_feedback`, focus tracking) |
 
 ## Layout
 

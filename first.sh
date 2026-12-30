@@ -95,6 +95,19 @@ has_header() {
     return 1
 }
 
+header_contains() {
+    header_path="$1"
+    search_pattern="$2"
+
+    for directory in $include_directories; do
+        if [ -f "$directory/$header_path" ] && grep -q "$search_pattern" "$directory/$header_path"; then
+            return 0
+        fi
+    done
+
+    return 1
+}
+
 case "$operating_system" in
     Linux)
         add_include_directory "/usr/include"
@@ -177,6 +190,18 @@ if [ "$allow_drm" -eq 1 ] && has_header "xf86drm.h" && has_header "gbm.h" && has
     define_flags="$define_flags -DWINDOW_MANAGER_ENABLE_DRM_KMS_BACKEND=1"
     link_libraries="$link_libraries -ldrm -lgbm -linput -lseat"
 
+    if header_contains "libinput.h" "libinput_device_tablet_pad_get_num_dials"; then
+        define_flags="$define_flags -DWINDOW_MANAGER_LIBINPUT_HAS_TABLET_PAD_DIAL=1"
+    fi
+
+    if header_contains "libinput.h" "libinput_device_get_id_bustype"; then
+        define_flags="$define_flags -DWINDOW_MANAGER_LIBINPUT_HAS_BUSTYPE=1"
+    fi
+
+    if header_contains "libinput.h" "libinput_event_tablet_pad_get_key"; then
+        define_flags="$define_flags -DWINDOW_MANAGER_LIBINPUT_HAS_TABLET_PAD_KEY=1"
+    fi
+
     if [ "$allow_udev" -eq 1 ] && has_header "libudev.h"; then
         enable_udev=1
         define_flags="$define_flags -DWINDOW_MANAGER_ENABLE_UDEV=1"
@@ -232,14 +257,19 @@ generate_protocol_file "private-code" "protocols/presentation-time.xml" "$protoc
 generate_protocol_file "server-header" "protocols/viewporter.xml" "$protocol_directory/viewporter-server-protocol.h"
 generate_protocol_file "private-code" "protocols/viewporter.xml" "$protocol_directory/viewporter-protocol.c"
 
+generate_protocol_file "server-header" "protocols/tablet-v2.xml" "$protocol_directory/tablet-v2-server-protocol.h"
+generate_protocol_file "private-code" "protocols/tablet-v2.xml" "$protocol_directory/tablet-v2-protocol.c"
+
 compile_protocol_object "$protocol_directory/xdg-shell-protocol.c" "$protocol_directory/xdg-shell-protocol.o"
 compile_protocol_object "$protocol_directory/linux-dmabuf-v1-protocol.c" "$protocol_directory/linux-dmabuf-v1-protocol.o"
 compile_protocol_object "$protocol_directory/xdg-decoration-unstable-v1-protocol.c" "$protocol_directory/xdg-decoration-unstable-v1-protocol.o"
 compile_protocol_object "$protocol_directory/presentation-time-protocol.c" "$protocol_directory/presentation-time-protocol.o"
 compile_protocol_object "$protocol_directory/viewporter-protocol.c" "$protocol_directory/viewporter-protocol.o"
+compile_protocol_object "$protocol_directory/tablet-v2-protocol.c" "$protocol_directory/tablet-v2-protocol.o"
 
 if [ "$enable_nested" -eq 1 ]; then
     generate_protocol_file "client-header" "protocols/xdg-shell.xml" "$protocol_directory/xdg-shell-client-protocol.h"
+    generate_protocol_file "client-header" "protocols/tablet-v2.xml" "$protocol_directory/tablet-v2-client-protocol.h"
 
     # shellcheck disable=SC2086
     "$compiler" -c src/backends/nested_wayland_host.c -o "$output_directory/nested_wayland_host.o" \
@@ -305,6 +335,7 @@ printf "Building window_manager %s (%s, os=%s, nested=%d, drm=%d, udev=%d, freet
     "$protocol_directory/xdg-decoration-unstable-v1-protocol.o" \
     "$protocol_directory/presentation-time-protocol.o" \
     "$protocol_directory/viewporter-protocol.o" \
+    "$protocol_directory/tablet-v2-protocol.o" \
     -o "$output_directory/window_manager" \
     $optimization_flags "$version_define" $define_flags \
     -I"$protocol_directory" $include_flags $library_flags \

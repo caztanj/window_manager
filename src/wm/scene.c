@@ -220,9 +220,45 @@ static void scene_emit_default_cursor(Scene_Command_Buffer *buffer, float32 curs
     }
 }
 
+void input_get_pointer_position(float32 *output_x, float32 *output_y);
+Wayland_Tablet_Tool *input_get_active_cursor_tablet_tool(void);
+
 void scene_emit_cursor(Scene_Command_Buffer *buffer, float32 cursor_x, float32 cursor_y) {
     if (wayland_state->drag_active && wayland_state->drag_icon != NULL && wayland_state->drag_icon->mapped && wayland_state->drag_icon->texture.valid) {
         scene_emit_surface_tree(buffer, wayland_state->drag_icon, cursor_x, cursor_y, 0.9f);
+    }
+
+    Wayland_Tablet_Tool *tablet_tool = input_get_active_cursor_tablet_tool();
+
+    if (tablet_tool != NULL) {
+        Wayland_Surface *tool_cursor_surface = tablet_tool->cursor_surface;
+
+        if (tool_cursor_surface != NULL && tool_cursor_surface->mapped && tool_cursor_surface->texture.valid) {
+            tool_cursor_surface->rendered_in_current_frame = true;
+
+            scene_push_command(buffer, (Scene_Command) {
+                .kind             = SCENE_COMMAND_SURFACE_TEXTURE,
+                .rectangle        = {
+                    .x      = cursor_x - (float32)tablet_tool->cursor_hotspot_x,
+                    .y      = cursor_y - (float32)tablet_tool->cursor_hotspot_y,
+                    .width  = (float32)tool_cursor_surface->width,
+                    .height = (float32)tool_cursor_surface->height,
+                },
+                .source_rectangle = tool_cursor_surface->source_rectangle,
+                .opacity          = 1.0f,
+                .buffer_transform = tool_cursor_surface->buffer_transform,
+                .texture          = tool_cursor_surface->texture,
+            });
+
+            return;
+        }
+
+        if (tablet_tool->cursor_hidden) {
+            return;
+        }
+
+        scene_emit_default_cursor(buffer, cursor_x, cursor_y);
+        return;
     }
 
     Wayland_Surface *cursor_surface = wayland_state->cursor_surface;
@@ -264,8 +300,6 @@ void scene_emit_active_popups(Scene_Command_Buffer *buffer) {
         scene_emit_surface_tree(buffer, popup->xdg_surface->surface, (float32)global_geometry.x, (float32)global_geometry.y, 1.0f);
     }
 }
-
-void input_get_pointer_position(float32 *output_x, float32 *output_y);
 
 void scene_build_for_output(Output *output, Scene_Command_Buffer *output_buffer) {
     output_buffer->commands = array_scene_command_new_with_allocator(temporary_allocator);

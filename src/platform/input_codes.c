@@ -79,3 +79,9 @@
 #ifndef BTN_MIDDLE
 #define BTN_MIDDLE 0x112
 #endif
+#ifndef BTN_STYLUS
+#define BTN_STYLUS 0x14b
+#endif
+#ifndef BTN_STYLUS2
+#define BTN_STYLUS2 0x14c
+#endif

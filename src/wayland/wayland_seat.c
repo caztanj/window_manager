@@ -1,6 +1,7 @@
 #define WAYLAND_ALL_DND_ACTIONS (WL_DATA_DEVICE_MANAGER_DND_ACTION_COPY | WL_DATA_DEVICE_MANAGER_DND_ACTION_MOVE | WL_DATA_DEVICE_MANAGER_DND_ACTION_ASK)
 
 void wayland_seat_cancel_drag(void);
+void wayland_tablet_update_pad_focus(Wayland_Surface *surface);
 
 static bool wayland_seat_initialize_xkb(void) {
     wayland_state->keymap_file_descriptor = -1;
@@ -77,7 +78,7 @@ static uint32_t wayland_data_device_manager_supported_version(void) {
 #endif
 }
 
-static void wayland_seat_record_input_serial(struct wl_client *client, u32 serial, bool is_pointer_button) {
+void wayland_seat_record_input_serial(struct wl_client *client, u32 serial, bool is_pointer_button) {
     if (client == NULL) return;
 
     int write_index = wayland_state->recent_input_serial_write_index;
@@ -1016,6 +1017,8 @@ void wayland_seat_set_keyboard_focus(Wayland_Surface *surface) {
         wayland_seat_send_modifiers();
         wayland_seat_send_selection_to_client(target_client);
     }
+
+    wayland_tablet_update_pad_focus(surface);
 }
 
 void wayland_seat_update_pointer_focus(Wayland_Surface *surface, float64 surface_x, float64 surface_y) {

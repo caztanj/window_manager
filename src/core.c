@@ -92,6 +92,10 @@ typedef struct wayland_xdg_surface Wayland_Xdg_Surface;
 typedef struct wayland_xdg_toplevel Wayland_Xdg_Toplevel;
 typedef struct wayland_xdg_popup Wayland_Xdg_Popup;
 typedef struct wayland_dmabuf_buffer Wayland_Dmabuf_Buffer;
+typedef struct wayland_tablet Wayland_Tablet;
+typedef struct wayland_tablet_tool Wayland_Tablet_Tool;
+typedef struct wayland_tablet_pad Wayland_Tablet_Pad;
+typedef struct wayland_tablet_pad_group Wayland_Tablet_Pad_Group;
 
 struct window_manager_context {
     bool should_quit;
@@ -149,6 +153,7 @@ bool launcher_update_scroll_animation(float64 delta_seconds);
 #include "wayland/wayland_output.c"
 #include "wayland/wayland_presentation.c"
 #include "wayland/wayland_viewporter.c"
+#include "wayland/wayland_tablet.c"
 #include "wayland/wayland_server.c"
 
 #include "renderers/gles2.c"

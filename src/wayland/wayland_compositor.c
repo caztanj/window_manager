@@ -4,6 +4,9 @@ void wayland_xdg_surface_handle_surface_destroy(Wayland_Surface *surface);
 void wayland_seat_clear_surface_focus(Wayland_Surface *surface);
 void wayland_seat_clear_surface_touch_focus(Wayland_Surface *surface);
 void wayland_seat_cancel_drag_for_surface(Wayland_Surface *surface);
+void wayland_tablet_clear_surface_focus(Wayland_Surface *surface);
+void wayland_tablet_handle_cursor_surface_offset(Wayland_Surface *surface, int offset_x, int offset_y);
+bool wayland_tablet_surface_is_active_cursor(const Wayland_Surface *surface);
 void wayland_output_send_surface_enter(Wayland_Surface *surface, Output *output);
 void wayland_output_send_surface_leave(Wayland_Surface *surface, Output *output);
 void wayland_presentation_discard_feedback_list(struct wl_list *feedback_list);
@@ -557,11 +560,16 @@ static void wayland_surface_apply_state(Wayland_Surface *surface, Wayland_Surfac
     }
 
     if (state->has_offset) {
-        surface->buffer_offset_x += state->buffer_x;
-        surface->buffer_offset_y += state->buffer_y;
-        state->buffer_x           = 0;
-        state->buffer_y           = 0;
-        state->has_offset         = false;
+        if (surface->role == WAYLAND_SURFACE_ROLE_TABLET_TOOL_CURSOR) {
+            wayland_tablet_handle_cursor_surface_offset(surface, state->buffer_x, state->buffer_y);
+        } else {
+            surface->buffer_offset_x += state->buffer_x;
+            surface->buffer_offset_y += state->buffer_y;
+        }
+
+        state->buffer_x   = 0;
+        state->buffer_y   = 0;
+        state->has_offset = false;
     }
 
     if (state->has_input_region_update) {
@@ -727,6 +735,7 @@ static void wayland_surface_destroy_handler(struct wl_resource *resource) {
     wayland_seat_clear_surface_focus(surface);
     wayland_seat_clear_surface_touch_focus(surface);
     wayland_seat_cancel_drag_for_surface(surface);
+    wayland_tablet_clear_surface_focus(surface);
 
     if (surface->entered_output != NULL) {
         wayland_output_send_surface_leave(surface, surface->entered_output);
@@ -854,7 +863,12 @@ static void wayland_surface_set_opaque_region_request(struct wl_client *client, 
 static void wayland_surface_set_input_region_request(struct wl_client *client, struct wl_resource *resource, struct wl_resource *region_resource) {
     UNUSED(client);
 
-    Wayland_Surface *surface                 = wl_resource_get_user_data(resource);
+    Wayland_Surface *surface = wl_resource_get_user_data(resource);
+
+    if (wayland_tablet_surface_is_active_cursor(surface)) {
+        return;
+    }
+
     surface->pending.has_input_region_update = true;
 
     if (region_resource == NULL) {

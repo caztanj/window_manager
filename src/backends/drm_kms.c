@@ -1,13 +1,36 @@
 #include <gbm.h>
 #include <libinput.h>
 #include <libseat.h>
+#if defined(__linux__)
+#include <linux/input.h>
+#endif
 #if defined(WINDOW_MANAGER_ENABLE_UDEV)
 #include <libudev.h>
 #endif
 #include <xf86drm.h>
 #include <xf86drmMode.h>
 
+#ifndef BUS_USB
+#define BUS_USB 0x03
+#endif
+#ifndef BUS_BLUETOOTH
+#define BUS_BLUETOOTH 0x05
+#endif
+#ifndef BUS_VIRTUAL
+#define BUS_VIRTUAL 0x06
+#endif
+#ifndef BUS_I8042
+#define BUS_I8042 0x11
+#endif
+#ifndef BUS_RS232
+#define BUS_RS232 0x13
+#endif
+#ifndef BUS_I2C
+#define BUS_I2C 0x18
+#endif
+
 #define MAXIMUM_OPEN_INPUT_DEVICES 128
+#define MAXIMUM_REFERENCED_TABLET_TOOLS 64
 
 typedef struct drm_framebuffer_info {
     int drm_file_descriptor;
@@ -58,6 +81,8 @@ typedef struct drm_backend_data {
     struct libinput *libinput;
     struct wl_event_source *libinput_event_source;
     Seat_Input_Device open_devices[MAXIMUM_OPEN_INPUT_DEVICES];
+    struct libinput_tablet_tool *referenced_tablet_tools[MAXIMUM_REFERENCED_TABLET_TOOLS];
+    int referenced_tablet_tool_count;
 
     struct wl_event_source *idle_repaint_source;
     Drm_Output_Data *outputs[16];
@@ -259,6 +284,338 @@ static const struct libinput_interface drm_libinput_interface = {
     .close_restricted = drm_libinput_close_restricted,
 };
 
+static u32 drm_map_libinput_tool_type(enum libinput_tablet_tool_type tool_type) {
+    switch (tool_type) {
+        case LIBINPUT_TABLET_TOOL_TYPE_PEN:
+            return ZWP_TABLET_TOOL_V2_TYPE_PEN;
+        case LIBINPUT_TABLET_TOOL_TYPE_ERASER:
+            return ZWP_TABLET_TOOL_V2_TYPE_ERASER;
+        case LIBINPUT_TABLET_TOOL_TYPE_BRUSH:
+            return ZWP_TABLET_TOOL_V2_TYPE_BRUSH;
+        case LIBINPUT_TABLET_TOOL_TYPE_PENCIL:
+            return ZWP_TABLET_TOOL_V2_TYPE_PENCIL;
+        case LIBINPUT_TABLET_TOOL_TYPE_AIRBRUSH:
+            return ZWP_TABLET_TOOL_V2_TYPE_AIRBRUSH;
+        case LIBINPUT_TABLET_TOOL_TYPE_MOUSE:
+            return ZWP_TABLET_TOOL_V2_TYPE_MOUSE;
+        case LIBINPUT_TABLET_TOOL_TYPE_LENS:
+            return ZWP_TABLET_TOOL_V2_TYPE_LENS;
+        default:
+            return ZWP_TABLET_TOOL_V2_TYPE_PEN;
+    }
+}
+
+#if defined(WINDOW_MANAGER_LIBINPUT_HAS_BUSTYPE)
+static bool drm_map_libinput_bus_type(unsigned int libinput_bus_type, u32 *output_bus_type) {
+    if (output_bus_type == NULL) return false;
+
+    switch (libinput_bus_type) {
+        case BUS_USB:
+            *output_bus_type = ZWP_TABLET_V2_BUSTYPE_USB;
+            return true;
+        case BUS_BLUETOOTH:
+            *output_bus_type = ZWP_TABLET_V2_BUSTYPE_BLUETOOTH;
+            return true;
+        case BUS_VIRTUAL:
+            *output_bus_type = ZWP_TABLET_V2_BUSTYPE_VIRTUAL;
+            return true;
+        case BUS_I8042:
+        case BUS_RS232:
+            *output_bus_type = ZWP_TABLET_V2_BUSTYPE_SERIAL;
+            return true;
+        case BUS_I2C:
+            *output_bus_type = ZWP_TABLET_V2_BUSTYPE_I2C;
+            return true;
+        default:
+            return false;
+    }
+}
+#endif
+
+static void drm_query_device_node_path(struct libinput_device *device, char *path_buffer, size_t buffer_size) {
+    if (path_buffer == NULL || buffer_size == 0) return;
+
+    path_buffer[0] = '\0';
+
+#if defined(WINDOW_MANAGER_ENABLE_UDEV)
+    struct udev_device *udev_handle = libinput_device_get_udev_device(device);
+
+    if (udev_handle != NULL) {
+        const char *device_node = udev_device_get_devnode(udev_handle);
+
+        if (device_node != NULL && device_node[0] != '\0') {
+            snprintf(path_buffer, buffer_size, "%s", device_node);
+        }
+
+        udev_device_unref(udev_handle);
+    }
+#endif
+
+    if (path_buffer[0] == '\0') {
+        const char *system_name = libinput_device_get_sysname(device);
+
+        if (system_name != NULL && system_name[0] != '\0') {
+            snprintf(path_buffer, buffer_size, "/dev/input/%s", system_name);
+        }
+    }
+}
+
+static void drm_retain_tablet_tool(Drm_Backend_Data *data, struct libinput_tablet_tool *tool) {
+    if (data == NULL || tool == NULL) return;
+
+    for (int i = 0; i < data->referenced_tablet_tool_count; i++) {
+        if (data->referenced_tablet_tools[i] == tool) return;
+    }
+
+    if (data->referenced_tablet_tool_count < MAXIMUM_REFERENCED_TABLET_TOOLS) {
+        data->referenced_tablet_tools[data->referenced_tablet_tool_count++] = libinput_tablet_tool_ref(tool);
+    }
+}
+
+static Wayland_Tablet_Tool *drm_get_or_create_tablet_tool(Drm_Backend_Data *data, Wayland_Tablet *tablet, struct libinput_tablet_tool *raw_tool) {
+    if (tablet == NULL || raw_tool == NULL) return NULL;
+
+    bool is_unique               = (libinput_tablet_tool_is_unique(raw_tool) != 0);
+    Wayland_Tablet *owner_tablet = is_unique ? NULL : tablet;
+    Wayland_Tablet_Tool *tool    = wayland_tablet_find_tool(raw_tool, owner_tablet);
+
+    if (tool != NULL) return tool;
+
+    u32 capability_mask = 0;
+
+    if (libinput_tablet_tool_has_tilt(raw_tool)) capability_mask |= (1U << ZWP_TABLET_TOOL_V2_CAPABILITY_TILT);
+    if (libinput_tablet_tool_has_pressure(raw_tool)) capability_mask |= (1U << ZWP_TABLET_TOOL_V2_CAPABILITY_PRESSURE);
+    if (libinput_tablet_tool_has_distance(raw_tool)) capability_mask |= (1U << ZWP_TABLET_TOOL_V2_CAPABILITY_DISTANCE);
+    if (libinput_tablet_tool_has_rotation(raw_tool)) capability_mask |= (1U << ZWP_TABLET_TOOL_V2_CAPABILITY_ROTATION);
+    if (libinput_tablet_tool_has_slider(raw_tool)) capability_mask |= (1U << ZWP_TABLET_TOOL_V2_CAPABILITY_SLIDER);
+    if (libinput_tablet_tool_has_wheel(raw_tool)) capability_mask |= (1U << ZWP_TABLET_TOOL_V2_CAPABILITY_WHEEL);
+
+    u64 hardware_serial           = (u64)libinput_tablet_tool_get_serial(raw_tool);
+    u64 hardware_identifier_wacom = (u64)libinput_tablet_tool_get_tool_id(raw_tool);
+
+    Tablet_Tool_Description description = {
+        .backend_tool                  = raw_tool,
+        .owner_tablet                  = owner_tablet,
+        .tool_type                     = drm_map_libinput_tool_type(libinput_tablet_tool_get_type(raw_tool)),
+        .hardware_serial               = hardware_serial,
+        .has_hardware_serial           = (hardware_serial != 0),
+        .hardware_identifier_wacom     = hardware_identifier_wacom,
+        .has_hardware_identifier_wacom = (hardware_identifier_wacom != 0),
+        .capability_mask               = capability_mask,
+    };
+
+    drm_retain_tablet_tool(data, raw_tool);
+    return wayland_tablet_add_tool(&description);
+}
+
+static void drm_handle_tablet_device_added(struct libinput_device *device) {
+    char device_path[256];
+    drm_query_device_node_path(device, device_path, sizeof(device_path));
+
+    if (libinput_device_has_capability(device, LIBINPUT_DEVICE_CAP_TABLET_TOOL)) {
+        u32 bus_type     = 0;
+        bool has_bus_type = false;
+
+#if defined(WINDOW_MANAGER_LIBINPUT_HAS_BUSTYPE)
+        has_bus_type = drm_map_libinput_bus_type(libinput_device_get_id_bustype(device), &bus_type);
+#endif
+
+        u32 vendor_identifier  = (u32)libinput_device_get_id_vendor(device);
+        u32 product_identifier = (u32)libinput_device_get_id_product(device);
+
+        Tablet_Device_Description description = {
+            .backend_device                = device,
+            .device_group                  = libinput_device_get_device_group(device),
+            .name                          = libinput_device_get_name(device),
+            .vendor_identifier             = vendor_identifier,
+            .product_identifier            = product_identifier,
+            .has_vendor_product_identifier = (vendor_identifier != 0 || product_identifier != 0),
+            .bus_type                      = bus_type,
+            .has_bus_type                  = has_bus_type,
+            .paths                         = { device_path },
+            .path_count                    = (device_path[0] != '\0') ? 1 : 0,
+        };
+
+        wayland_tablet_add_device(&description);
+    }
+
+    if (libinput_device_has_capability(device, LIBINPUT_DEVICE_CAP_TABLET_PAD)) {
+        int button_count = libinput_device_tablet_pad_get_num_buttons(device);
+        int ring_count   = libinput_device_tablet_pad_get_num_rings(device);
+        int strip_count  = libinput_device_tablet_pad_get_num_strips(device);
+        int dial_count   = 0;
+
+#if defined(WINDOW_MANAGER_LIBINPUT_HAS_TABLET_PAD_DIAL)
+        dial_count = libinput_device_tablet_pad_get_num_dials(device);
+#endif
+
+        if (button_count < 0) button_count = 0;
+        if (ring_count < 0) ring_count = 0;
+        if (strip_count < 0) strip_count = 0;
+        if (dial_count < 0) dial_count = 0;
+
+        int raw_group_count = libinput_device_tablet_pad_get_num_mode_groups(device);
+        int group_limit     = MIN(MAX(0, raw_group_count), MAXIMUM_TABLET_PAD_GROUPS);
+
+        Tablet_Pad_Description description = { 0 };
+        description.backend_device         = device;
+        description.device_group           = libinput_device_get_device_group(device);
+        description.path                   = (device_path[0] != '\0') ? device_path : NULL;
+        description.button_count           = (u32)button_count;
+        description.ring_count             = (u32)ring_count;
+        description.strip_count            = (u32)strip_count;
+        description.dial_count             = (u32)dial_count;
+        description.group_count            = group_limit;
+
+        for (int group_index = 0; group_index < group_limit; group_index++) {
+            struct libinput_tablet_pad_mode_group *mode_group = libinput_device_tablet_pad_get_mode_group(device, (unsigned int)group_index);
+
+            if (mode_group == NULL) continue;
+
+            Tablet_Pad_Group_Description *group_description = &description.groups[group_index];
+            group_description->mode_count                   = MAX(1U, libinput_tablet_pad_mode_group_get_num_modes(mode_group));
+            group_description->current_mode                 = libinput_tablet_pad_mode_group_get_mode(mode_group);
+
+            int button_limit = MIN(button_count, MAXIMUM_TABLET_PAD_BUTTONS);
+
+            for (int button_index = 0; button_index < button_limit; button_index++) {
+                if (libinput_tablet_pad_mode_group_has_button(mode_group, (unsigned int)button_index) &&
+                    !libinput_tablet_pad_mode_group_button_is_toggle(mode_group, (unsigned int)button_index)) {
+                    group_description->buttons[group_description->button_count++] = (u32)button_index;
+                }
+            }
+
+            int ring_limit = MIN(ring_count, MAXIMUM_TABLET_PAD_CONTROLS);
+
+            for (int ring_index = 0; ring_index < ring_limit; ring_index++) {
+                if (libinput_tablet_pad_mode_group_has_ring(mode_group, (unsigned int)ring_index)) {
+                    group_description->rings[group_description->ring_count++] = (u32)ring_index;
+                }
+            }
+
+            int strip_limit = MIN(strip_count, MAXIMUM_TABLET_PAD_CONTROLS);
+
+            for (int strip_index = 0; strip_index < strip_limit; strip_index++) {
+                if (libinput_tablet_pad_mode_group_has_strip(mode_group, (unsigned int)strip_index)) {
+                    group_description->strips[group_description->strip_count++] = (u32)strip_index;
+                }
+            }
+
+#if defined(WINDOW_MANAGER_LIBINPUT_HAS_TABLET_PAD_DIAL)
+            int dial_limit = MIN(dial_count, MAXIMUM_TABLET_PAD_CONTROLS);
+
+            for (int dial_index = 0; dial_index < dial_limit; dial_index++) {
+                if (libinput_tablet_pad_mode_group_has_dial(mode_group, (unsigned int)dial_index)) {
+                    group_description->dials[group_description->dial_count++] = (u32)dial_index;
+                }
+            }
+#endif
+        }
+
+        wayland_tablet_add_pad(&description);
+    }
+}
+
+static void drm_handle_tablet_tool_libinput_event(Drm_Backend_Data *data, struct libinput_event *event, enum libinput_event_type event_type) {
+    struct libinput_device *device                 = libinput_event_get_device(event);
+    struct libinput_event_tablet_tool *tablet_event = libinput_event_get_tablet_tool_event(event);
+
+    if (device == NULL || tablet_event == NULL) return;
+
+    Wayland_Tablet *tablet = wayland_tablet_find_by_backend_device(device);
+
+    if (tablet == NULL) return;
+
+    struct libinput_tablet_tool *raw_tool = libinput_event_tablet_tool_get_tool(tablet_event);
+    Wayland_Tablet_Tool *tool             = drm_get_or_create_tablet_tool(data, tablet, raw_tool);
+
+    if (tool == NULL) return;
+
+    Output *output                      = backend_get_primary_output();
+    Tablet_Tool_Frame_Event frame_event = { 0 };
+    frame_event.time_milliseconds       = (u32)(libinput_event_tablet_tool_get_time_usec(tablet_event) / 1000ULL);
+
+    if (event_type == LIBINPUT_EVENT_TABLET_TOOL_PROXIMITY) {
+        enum libinput_tablet_tool_proximity_state state = libinput_event_tablet_tool_get_proximity_state(tablet_event);
+        frame_event.has_proximity_change                = true;
+        frame_event.proximity_in                        = (state == LIBINPUT_TABLET_TOOL_PROXIMITY_STATE_IN);
+    }
+
+    if (event_type == LIBINPUT_EVENT_TABLET_TOOL_TIP) {
+        enum libinput_tablet_tool_tip_state state = libinput_event_tablet_tool_get_tip_state(tablet_event);
+        frame_event.has_tip_change                = true;
+        frame_event.tip_down                      = (state == LIBINPUT_TABLET_TOOL_TIP_DOWN);
+    }
+
+    if (event_type == LIBINPUT_EVENT_TABLET_TOOL_BUTTON) {
+        frame_event.has_button     = true;
+        frame_event.button_code    = libinput_event_tablet_tool_get_button(tablet_event);
+        frame_event.button_pressed = (libinput_event_tablet_tool_get_button_state(tablet_event) == LIBINPUT_BUTTON_STATE_PRESSED);
+    }
+
+    bool should_read_position = (output != NULL) &&
+                                (event_type == LIBINPUT_EVENT_TABLET_TOOL_PROXIMITY ||
+                                 event_type == LIBINPUT_EVENT_TABLET_TOOL_TIP ||
+                                 libinput_event_tablet_tool_x_has_changed(tablet_event) ||
+                                 libinput_event_tablet_tool_y_has_changed(tablet_event));
+
+    if (should_read_position) {
+        frame_event.has_position = true;
+        frame_event.global_x     = libinput_event_tablet_tool_get_x_transformed(tablet_event, (uint32_t)output->width);
+        frame_event.global_y     = libinput_event_tablet_tool_get_y_transformed(tablet_event, (uint32_t)output->height);
+    }
+
+    if (libinput_event_tablet_tool_pressure_has_changed(tablet_event)) {
+        float64 normalized = libinput_event_tablet_tool_get_pressure(tablet_event);
+
+        if (normalized < 0.0) normalized = 0.0;
+        if (normalized > 1.0) normalized = 1.0;
+
+        frame_event.has_pressure   = true;
+        frame_event.pressure_value = (u32)(normalized * 65535.0 + 0.5);
+    }
+
+    if (libinput_event_tablet_tool_distance_has_changed(tablet_event)) {
+        float64 normalized = libinput_event_tablet_tool_get_distance(tablet_event);
+
+        if (normalized < 0.0) normalized = 0.0;
+        if (normalized > 1.0) normalized = 1.0;
+
+        frame_event.has_distance   = true;
+        frame_event.distance_value = (u32)(normalized * 65535.0 + 0.5);
+    }
+
+    if (libinput_event_tablet_tool_tilt_x_has_changed(tablet_event) ||
+        libinput_event_tablet_tool_tilt_y_has_changed(tablet_event)) {
+        frame_event.has_tilt = true;
+        frame_event.tilt_x   = libinput_event_tablet_tool_get_tilt_x(tablet_event);
+        frame_event.tilt_y   = libinput_event_tablet_tool_get_tilt_y(tablet_event);
+    }
+
+    if (libinput_event_tablet_tool_rotation_has_changed(tablet_event)) {
+        frame_event.has_rotation     = true;
+        frame_event.rotation_degrees = libinput_event_tablet_tool_get_rotation(tablet_event);
+    }
+
+    if (libinput_event_tablet_tool_slider_has_changed(tablet_event)) {
+        float64 normalized = libinput_event_tablet_tool_get_slider_position(tablet_event);
+
+        if (normalized < -1.0) normalized = -1.0;
+        if (normalized > 1.0) normalized = 1.0;
+
+        frame_event.has_slider   = true;
+        frame_event.slider_value = (s32)(normalized * 65535.0);
+    }
+
+    if (libinput_event_tablet_tool_wheel_has_changed(tablet_event)) {
+        frame_event.has_wheel     = true;
+        frame_event.wheel_degrees = libinput_event_tablet_tool_get_wheel_delta(tablet_event);
+        frame_event.wheel_clicks  = (s32)libinput_event_tablet_tool_get_wheel_delta_discrete(tablet_event);
+    }
+
+    window_manager_handle_tablet_tool_event(tablet, tool, &frame_event);
+}
+
 static int drm_libinput_event_handler(int file_descriptor, uint32_t mask, void *user_data) {
     UNUSED(file_descriptor);
     UNUSED(mask);
@@ -324,13 +681,133 @@ static int drm_libinput_event_handler(int file_descriptor, uint32_t mask, void *
             case LIBINPUT_EVENT_DEVICE_REMOVED: {
                 struct libinput_device *device = libinput_event_get_device(event);
 
-                if (event_type == LIBINPUT_EVENT_DEVICE_ADDED &&
-                    libinput_device_has_capability(device, LIBINPUT_DEVICE_CAP_TOUCH)) {
-                    wayland_seat_set_touch_capability(true);
+                if (event_type == LIBINPUT_EVENT_DEVICE_ADDED) {
+                    if (libinput_device_has_capability(device, LIBINPUT_DEVICE_CAP_TOUCH)) {
+                        wayland_seat_set_touch_capability(true);
+                    }
+
+                    drm_handle_tablet_device_added(device);
+                } else {
+                    Wayland_Tablet_Pad *pad = wayland_tablet_find_pad_by_backend_device(device);
+
+                    if (pad != NULL) {
+                        wayland_tablet_remove_pad(pad);
+                    }
+
+                    Wayland_Tablet *tablet = wayland_tablet_find_by_backend_device(device);
+
+                    if (tablet != NULL) {
+                        wayland_tablet_remove_device(tablet);
+                    }
                 }
 
                 break;
             }
+
+            case LIBINPUT_EVENT_TABLET_TOOL_PROXIMITY:
+            case LIBINPUT_EVENT_TABLET_TOOL_AXIS:
+            case LIBINPUT_EVENT_TABLET_TOOL_TIP:
+            case LIBINPUT_EVENT_TABLET_TOOL_BUTTON: {
+                drm_handle_tablet_tool_libinput_event(data, event, event_type);
+                break;
+            }
+
+            case LIBINPUT_EVENT_TABLET_PAD_BUTTON: {
+                struct libinput_device *device               = libinput_event_get_device(event);
+                Wayland_Tablet_Pad *pad                      = wayland_tablet_find_pad_by_backend_device(device);
+                struct libinput_event_tablet_pad *pad_event  = libinput_event_get_tablet_pad_event(event);
+
+                if (pad != NULL && pad_event != NULL) {
+                    u32 time_milliseconds                             = (u32)(libinput_event_tablet_pad_get_time_usec(pad_event) / 1000ULL);
+                    u32 button_index                                  = libinput_event_tablet_pad_get_button_number(pad_event);
+                    bool pressed                                      = (libinput_event_tablet_pad_get_button_state(pad_event) == LIBINPUT_BUTTON_STATE_PRESSED);
+                    u32 mode                                          = libinput_event_tablet_pad_get_mode(pad_event);
+                    struct libinput_tablet_pad_mode_group *mode_group = libinput_event_tablet_pad_get_mode_group(pad_event);
+                    u32 group_index                                   = (mode_group != NULL) ? libinput_tablet_pad_mode_group_get_index(mode_group) : 0U;
+                    bool is_mode_toggle                               = (mode_group != NULL) && (libinput_tablet_pad_mode_group_button_is_toggle(mode_group, button_index) != 0);
+
+                    window_manager_handle_tablet_pad_button(pad, time_milliseconds, group_index, mode, button_index, pressed, is_mode_toggle);
+                }
+
+                break;
+            }
+
+            case LIBINPUT_EVENT_TABLET_PAD_RING: {
+                struct libinput_device *device              = libinput_event_get_device(event);
+                Wayland_Tablet_Pad *pad                     = wayland_tablet_find_pad_by_backend_device(device);
+                struct libinput_event_tablet_pad *pad_event = libinput_event_get_tablet_pad_event(event);
+
+                if (pad != NULL && pad_event != NULL) {
+                    u32 time_milliseconds = (u32)(libinput_event_tablet_pad_get_time_usec(pad_event) / 1000ULL);
+                    u32 ring_index        = libinput_event_tablet_pad_get_ring_number(pad_event);
+                    float64 angle_degrees = libinput_event_tablet_pad_get_ring_position(pad_event);
+                    bool is_stop          = (angle_degrees < 0.0);
+                    bool is_finger_source = (libinput_event_tablet_pad_get_ring_source(pad_event) == LIBINPUT_TABLET_PAD_RING_SOURCE_FINGER);
+
+                    window_manager_handle_tablet_pad_ring(pad, time_milliseconds, ring_index, !is_stop, is_stop ? 0.0 : angle_degrees, is_stop, is_finger_source);
+                }
+
+                break;
+            }
+
+            case LIBINPUT_EVENT_TABLET_PAD_STRIP: {
+                struct libinput_device *device              = libinput_event_get_device(event);
+                Wayland_Tablet_Pad *pad                     = wayland_tablet_find_pad_by_backend_device(device);
+                struct libinput_event_tablet_pad *pad_event = libinput_event_get_tablet_pad_event(event);
+
+                if (pad != NULL && pad_event != NULL) {
+                    u32 time_milliseconds = (u32)(libinput_event_tablet_pad_get_time_usec(pad_event) / 1000ULL);
+                    u32 strip_index       = libinput_event_tablet_pad_get_strip_number(pad_event);
+                    float64 normalized    = libinput_event_tablet_pad_get_strip_position(pad_event);
+                    bool is_stop          = (normalized < 0.0);
+                    u32 position_value    = 0;
+
+                    if (!is_stop) {
+                        if (normalized > 1.0) normalized = 1.0;
+                        position_value = (u32)(normalized * 65535.0 + 0.5);
+                    }
+
+                    bool is_finger_source = (libinput_event_tablet_pad_get_strip_source(pad_event) == LIBINPUT_TABLET_PAD_STRIP_SOURCE_FINGER);
+                    window_manager_handle_tablet_pad_strip(pad, time_milliseconds, strip_index, !is_stop, position_value, is_stop, is_finger_source);
+                }
+
+                break;
+            }
+
+#if defined(WINDOW_MANAGER_LIBINPUT_HAS_TABLET_PAD_DIAL)
+            case LIBINPUT_EVENT_TABLET_PAD_DIAL: {
+                struct libinput_device *device              = libinput_event_get_device(event);
+                Wayland_Tablet_Pad *pad                     = wayland_tablet_find_pad_by_backend_device(device);
+                struct libinput_event_tablet_pad *pad_event = libinput_event_get_tablet_pad_event(event);
+
+                if (pad != NULL && pad_event != NULL) {
+                    u32 time_milliseconds = (u32)(libinput_event_tablet_pad_get_time_usec(pad_event) / 1000ULL);
+                    u32 dial_index        = libinput_event_tablet_pad_get_dial_number(pad_event);
+                    float64 delta_value   = libinput_event_tablet_pad_get_dial_delta_v120(pad_event);
+                    s32 rounded_delta     = (s32)((delta_value >= 0.0) ? (delta_value + 0.5) : (delta_value - 0.5));
+
+                    window_manager_handle_tablet_pad_dial(pad, time_milliseconds, dial_index, rounded_delta);
+                }
+
+                break;
+            }
+#endif
+
+#if defined(WINDOW_MANAGER_LIBINPUT_HAS_TABLET_PAD_KEY)
+            case LIBINPUT_EVENT_TABLET_PAD_KEY: {
+                struct libinput_event_tablet_pad *pad_event = libinput_event_get_tablet_pad_event(event);
+
+                if (pad_event != NULL) {
+                    u32 time_milliseconds = (u32)(libinput_event_tablet_pad_get_time_usec(pad_event) / 1000ULL);
+                    u32 keycode           = libinput_event_tablet_pad_get_key(pad_event);
+                    bool pressed          = (libinput_event_tablet_pad_get_key_state(pad_event) == LIBINPUT_KEY_STATE_PRESSED);
+
+                    window_manager_handle_key_event(time_milliseconds, keycode, pressed);
+                }
+
+                break;
+            }
+#endif
 
             case LIBINPUT_EVENT_TOUCH_DOWN: {
                 Output *output = backend_get_primary_output();
@@ -447,6 +924,7 @@ static void drm_seat_disable_callback(struct libseat *seat, void *user_data) {
 
     lock_screen_cancel_key_repeat();
     launcher_cancel_key_repeat();
+    wayland_tablet_clear_all_tool_focus();
 
     if (data->libinput != NULL) {
         libinput_suspend(data->libinput);
@@ -526,6 +1004,15 @@ static bool drm_input_initialize(Drm_Backend_Data *data) {
 }
 
 static void drm_input_shutdown(Drm_Backend_Data *data) {
+    for (int i = 0; i < data->referenced_tablet_tool_count; i++) {
+        if (data->referenced_tablet_tools[i] != NULL) {
+            libinput_tablet_tool_unref(data->referenced_tablet_tools[i]);
+            data->referenced_tablet_tools[i] = NULL;
+        }
+    }
+
+    data->referenced_tablet_tool_count = 0;
+
     if (data->libinput != NULL) {
         libinput_unref(data->libinput);
         data->libinput = NULL;

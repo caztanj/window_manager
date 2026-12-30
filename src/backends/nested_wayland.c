@@ -1,5 +1,55 @@
 typedef struct nested_wayland_host Nested_Wayland_Host;
 
+typedef struct nested_tablet_tool_frame {
+    u32 time_milliseconds;
+    bool has_proximity_change;
+    bool proximity_in;
+    bool has_tip_change;
+    bool tip_down;
+    bool has_position;
+    float64 global_x;
+    float64 global_y;
+    bool has_pressure;
+    u32 pressure_value;
+    bool has_distance;
+    u32 distance_value;
+    bool has_tilt;
+    float64 tilt_x;
+    float64 tilt_y;
+    bool has_rotation;
+    float64 rotation_degrees;
+    bool has_slider;
+    s32 slider_value;
+    bool has_wheel;
+    float64 wheel_degrees;
+    s32 wheel_clicks;
+    bool has_button;
+    u32 button_code;
+    bool button_pressed;
+} Nested_Tablet_Tool_Frame;
+
+typedef struct nested_tablet_pad_group_info {
+    u32 mode_count;
+    u32 buttons[MAXIMUM_TABLET_PAD_BUTTONS];
+    int button_count;
+    u32 rings[MAXIMUM_TABLET_PAD_CONTROLS];
+    int ring_count;
+    u32 strips[MAXIMUM_TABLET_PAD_CONTROLS];
+    int strip_count;
+    u32 dials[MAXIMUM_TABLET_PAD_CONTROLS];
+    int dial_count;
+} Nested_Tablet_Pad_Group_Info;
+
+typedef struct nested_tablet_pad_info {
+    char path[256];
+    u32 button_count;
+    u32 ring_count;
+    u32 strip_count;
+    u32 dial_count;
+    Nested_Tablet_Pad_Group_Info groups[MAXIMUM_TABLET_PAD_GROUPS];
+    int group_count;
+} Nested_Tablet_Pad_Info;
+
 typedef struct nested_wayland_host_callbacks {
     void *user_data;
     void (*on_resize)(void *user_data, int width, int height);
@@ -11,6 +61,18 @@ typedef struct nested_wayland_host_callbacks {
     void (*on_pointer_button)(void *user_data, u32 time_milliseconds, u32 button_code, bool pressed);
     void (*on_pointer_axis)(void *user_data, u32 time_milliseconds, bool horizontal, float64 delta_value);
     void (*on_frame_ready)(void *user_data);
+    void (*on_tablet_added)(void *user_data, void *host_tablet, const char *name, u32 vendor_identifier, u32 product_identifier, bool has_vendor_product_identifier, u32 bus_type, bool has_bus_type, const char *const *paths, int path_count);
+    void (*on_tablet_removed)(void *user_data, void *host_tablet);
+    void (*on_tablet_tool_added)(void *user_data, void *host_tool, u32 tool_type, u64 hardware_serial, bool has_hardware_serial, u64 hardware_identifier_wacom, bool has_hardware_identifier_wacom, u32 capability_mask);
+    void (*on_tablet_tool_removed)(void *user_data, void *host_tool);
+    void (*on_tablet_tool_frame)(void *user_data, void *host_tablet, void *host_tool, const Nested_Tablet_Tool_Frame *frame);
+    void (*on_tablet_pad_added)(void *user_data, void *host_pad, const Nested_Tablet_Pad_Info *info);
+    void (*on_tablet_pad_removed)(void *user_data, void *host_pad);
+    void (*on_tablet_pad_button)(void *user_data, void *host_pad, u32 time_milliseconds, u32 button_index, bool pressed);
+    void (*on_tablet_pad_mode_switch)(void *user_data, void *host_pad, u32 time_milliseconds, u32 group_index, u32 mode);
+    void (*on_tablet_pad_ring)(void *user_data, void *host_pad, u32 time_milliseconds, u32 ring_index, bool has_angle, float64 angle_degrees, bool is_stop, bool is_finger_source);
+    void (*on_tablet_pad_strip)(void *user_data, void *host_pad, u32 time_milliseconds, u32 strip_index, bool has_position, u32 position_value, bool is_stop, bool is_finger_source);
+    void (*on_tablet_pad_dial)(void *user_data, void *host_pad, u32 time_milliseconds, u32 dial_index, s32 delta_value120);
 } Nested_Wayland_Host_Callbacks;
 
 Nested_Wayland_Host *nested_wayland_host_create(const char *window_title, int width, int height, Nested_Wayland_Host_Callbacks callbacks);
@@ -98,6 +160,222 @@ static void nested_on_pointer_axis(void *user_data, u32 time_milliseconds, bool 
     window_manager_handle_pointer_axis(time_milliseconds, horizontal, delta_value);
 }
 
+static void nested_on_tablet_added(void *user_data, void *host_tablet, const char *name, u32 vendor_identifier, u32 product_identifier, bool has_vendor_product_identifier, u32 bus_type, bool has_bus_type, const char *const *paths, int path_count) {
+    UNUSED(user_data);
+
+    Tablet_Device_Description description = {
+        .backend_device                = host_tablet,
+        .name                          = name,
+        .vendor_identifier             = vendor_identifier,
+        .product_identifier            = product_identifier,
+        .has_vendor_product_identifier = has_vendor_product_identifier,
+        .bus_type                      = bus_type,
+        .has_bus_type                  = has_bus_type,
+        .path_count                    = MIN(path_count, MAXIMUM_TABLET_PATHS),
+    };
+
+    for (int i = 0; i < description.path_count; i++) {
+        description.paths[i] = paths[i];
+    }
+
+    wayland_tablet_add_device(&description);
+}
+
+static void nested_on_tablet_removed(void *user_data, void *host_tablet) {
+    UNUSED(user_data);
+
+    Wayland_Tablet *tablet = wayland_tablet_find_by_backend_device(host_tablet);
+
+    if (tablet != NULL) {
+        wayland_tablet_remove_device(tablet);
+    }
+}
+
+static void nested_on_tablet_tool_added(void *user_data, void *host_tool, u32 tool_type, u64 hardware_serial, bool has_hardware_serial, u64 hardware_identifier_wacom, bool has_hardware_identifier_wacom, u32 capability_mask) {
+    UNUSED(user_data);
+
+    Tablet_Tool_Description description = {
+        .backend_tool                  = host_tool,
+        .owner_tablet                  = NULL,
+        .tool_type                     = tool_type,
+        .hardware_serial               = hardware_serial,
+        .has_hardware_serial           = has_hardware_serial,
+        .hardware_identifier_wacom     = hardware_identifier_wacom,
+        .has_hardware_identifier_wacom = has_hardware_identifier_wacom,
+        .capability_mask               = capability_mask,
+    };
+
+    wayland_tablet_add_tool(&description);
+}
+
+static void nested_on_tablet_tool_removed(void *user_data, void *host_tool) {
+    UNUSED(user_data);
+
+    Wayland_Tablet_Tool *tool = wayland_tablet_find_tool(host_tool, NULL);
+
+    if (tool != NULL) {
+        wayland_tablet_remove_tool(tool);
+    }
+}
+
+static void nested_on_tablet_tool_frame(void *user_data, void *host_tablet, void *host_tool, const Nested_Tablet_Tool_Frame *frame) {
+    UNUSED(user_data);
+
+    if (frame == NULL) return;
+
+    Wayland_Tablet *tablet    = wayland_tablet_find_by_backend_device(host_tablet);
+    Wayland_Tablet_Tool *tool = wayland_tablet_find_tool(host_tool, NULL);
+
+    if (tool == NULL) return;
+
+    Tablet_Tool_Frame_Event event = {
+        .time_milliseconds    = frame->time_milliseconds,
+        .has_proximity_change = frame->has_proximity_change,
+        .proximity_in         = frame->proximity_in,
+        .has_tip_change       = frame->has_tip_change,
+        .tip_down             = frame->tip_down,
+        .has_position         = frame->has_position,
+        .global_x             = frame->global_x,
+        .global_y             = frame->global_y,
+        .has_pressure         = frame->has_pressure,
+        .pressure_value       = frame->pressure_value,
+        .has_distance         = frame->has_distance,
+        .distance_value       = frame->distance_value,
+        .has_tilt             = frame->has_tilt,
+        .tilt_x               = frame->tilt_x,
+        .tilt_y               = frame->tilt_y,
+        .has_rotation         = frame->has_rotation,
+        .rotation_degrees     = frame->rotation_degrees,
+        .has_slider           = frame->has_slider,
+        .slider_value         = frame->slider_value,
+        .has_wheel            = frame->has_wheel,
+        .wheel_degrees        = frame->wheel_degrees,
+        .wheel_clicks         = frame->wheel_clicks,
+        .has_button           = frame->has_button,
+        .button_code          = frame->button_code,
+        .button_pressed       = frame->button_pressed,
+    };
+
+    window_manager_handle_tablet_tool_event(tablet, tool, &event);
+}
+
+static void nested_on_tablet_pad_added(void *user_data, void *host_pad, const Nested_Tablet_Pad_Info *info) {
+    UNUSED(user_data);
+
+    if (info == NULL) return;
+
+    Tablet_Pad_Description description = { 0 };
+    description.backend_device         = host_pad;
+    description.path                   = (info->path[0] != '\0') ? info->path : NULL;
+    description.button_count           = info->button_count;
+    description.ring_count             = info->ring_count;
+    description.strip_count            = info->strip_count;
+    description.dial_count             = info->dial_count;
+    description.group_count            = MIN(info->group_count, MAXIMUM_TABLET_PAD_GROUPS);
+
+    for (int i = 0; i < description.group_count; i++) {
+        const Nested_Tablet_Pad_Group_Info *source_group = &info->groups[i];
+        Tablet_Pad_Group_Description *destination_group  = &description.groups[i];
+
+        destination_group->mode_count   = MAX(1U, source_group->mode_count);
+        destination_group->button_count = MIN(source_group->button_count, MAXIMUM_TABLET_PAD_BUTTONS);
+        destination_group->ring_count   = MIN(source_group->ring_count, MAXIMUM_TABLET_PAD_CONTROLS);
+        destination_group->strip_count  = MIN(source_group->strip_count, MAXIMUM_TABLET_PAD_CONTROLS);
+        destination_group->dial_count   = MIN(source_group->dial_count, MAXIMUM_TABLET_PAD_CONTROLS);
+
+        for (int button_position = 0; button_position < destination_group->button_count; button_position++) {
+            destination_group->buttons[button_position] = source_group->buttons[button_position];
+        }
+
+        for (int ring_position = 0; ring_position < destination_group->ring_count; ring_position++) {
+            destination_group->rings[ring_position] = source_group->rings[ring_position];
+        }
+
+        for (int strip_position = 0; strip_position < destination_group->strip_count; strip_position++) {
+            destination_group->strips[strip_position] = source_group->strips[strip_position];
+        }
+
+        for (int dial_position = 0; dial_position < destination_group->dial_count; dial_position++) {
+            destination_group->dials[dial_position] = source_group->dials[dial_position];
+        }
+    }
+
+    wayland_tablet_add_pad(&description);
+}
+
+static void nested_on_tablet_pad_removed(void *user_data, void *host_pad) {
+    UNUSED(user_data);
+
+    Wayland_Tablet_Pad *pad = wayland_tablet_find_pad_by_backend_device(host_pad);
+
+    if (pad != NULL) {
+        wayland_tablet_remove_pad(pad);
+    }
+}
+
+static void nested_on_tablet_pad_button(void *user_data, void *host_pad, u32 time_milliseconds, u32 button_index, bool pressed) {
+    UNUSED(user_data);
+
+    Wayland_Tablet_Pad *pad = wayland_tablet_find_pad_by_backend_device(host_pad);
+
+    if (pad == NULL) return;
+
+    u32 group_index = 0;
+    u32 mode        = 0;
+
+    for (int i = 0; i < pad->group_count; i++) {
+        for (int button_position = 0; button_position < pad->groups[i].button_count; button_position++) {
+            if (pad->groups[i].buttons[button_position] == button_index) {
+                group_index = (u32)i;
+                mode        = pad->groups[i].current_mode;
+                break;
+            }
+        }
+    }
+
+    window_manager_handle_tablet_pad_button(pad, time_milliseconds, group_index, mode, button_index, pressed, false);
+}
+
+static void nested_on_tablet_pad_mode_switch(void *user_data, void *host_pad, u32 time_milliseconds, u32 group_index, u32 mode) {
+    UNUSED(user_data);
+
+    Wayland_Tablet_Pad *pad = wayland_tablet_find_pad_by_backend_device(host_pad);
+
+    if (pad != NULL) {
+        window_manager_handle_tablet_pad_mode_switch(pad, time_milliseconds, group_index, mode);
+    }
+}
+
+static void nested_on_tablet_pad_ring(void *user_data, void *host_pad, u32 time_milliseconds, u32 ring_index, bool has_angle, float64 angle_degrees, bool is_stop, bool is_finger_source) {
+    UNUSED(user_data);
+
+    Wayland_Tablet_Pad *pad = wayland_tablet_find_pad_by_backend_device(host_pad);
+
+    if (pad != NULL) {
+        window_manager_handle_tablet_pad_ring(pad, time_milliseconds, ring_index, has_angle, angle_degrees, is_stop, is_finger_source);
+    }
+}
+
+static void nested_on_tablet_pad_strip(void *user_data, void *host_pad, u32 time_milliseconds, u32 strip_index, bool has_position, u32 position_value, bool is_stop, bool is_finger_source) {
+    UNUSED(user_data);
+
+    Wayland_Tablet_Pad *pad = wayland_tablet_find_pad_by_backend_device(host_pad);
+
+    if (pad != NULL) {
+        window_manager_handle_tablet_pad_strip(pad, time_milliseconds, strip_index, has_position, position_value, is_stop, is_finger_source);
+    }
+}
+
+static void nested_on_tablet_pad_dial(void *user_data, void *host_pad, u32 time_milliseconds, u32 dial_index, s32 delta_value120) {
+    UNUSED(user_data);
+
+    Wayland_Tablet_Pad *pad = wayland_tablet_find_pad_by_backend_device(host_pad);
+
+    if (pad != NULL) {
+        window_manager_handle_tablet_pad_dial(pad, time_milliseconds, dial_index, delta_value120);
+    }
+}
+
 static void nested_on_frame_ready(void *user_data) {
     Nested_Backend_Data *data = user_data;
 
@@ -146,8 +424,20 @@ static bool nested_backend_initialize(struct wl_event_loop *event_loop) {
         .on_modifiers      = nested_on_modifiers,
         .on_pointer_motion = nested_on_pointer_motion,
         .on_pointer_button = nested_on_pointer_button,
-        .on_pointer_axis   = nested_on_pointer_axis,
-        .on_frame_ready    = nested_on_frame_ready,
+        .on_pointer_axis           = nested_on_pointer_axis,
+        .on_frame_ready            = nested_on_frame_ready,
+        .on_tablet_added           = nested_on_tablet_added,
+        .on_tablet_removed         = nested_on_tablet_removed,
+        .on_tablet_tool_added      = nested_on_tablet_tool_added,
+        .on_tablet_tool_removed    = nested_on_tablet_tool_removed,
+        .on_tablet_tool_frame      = nested_on_tablet_tool_frame,
+        .on_tablet_pad_added       = nested_on_tablet_pad_added,
+        .on_tablet_pad_removed     = nested_on_tablet_pad_removed,
+        .on_tablet_pad_button      = nested_on_tablet_pad_button,
+        .on_tablet_pad_mode_switch = nested_on_tablet_pad_mode_switch,
+        .on_tablet_pad_ring        = nested_on_tablet_pad_ring,
+        .on_tablet_pad_strip       = nested_on_tablet_pad_strip,
+        .on_tablet_pad_dial        = nested_on_tablet_pad_dial,
     };
 
     data->host = nested_wayland_host_create(title_buffer, 1280, 720, callbacks);

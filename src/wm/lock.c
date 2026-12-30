@@ -40,6 +40,7 @@ u32 input_get_active_modifier_mask(void);
 void wayland_xdg_dismiss_popups(void);
 void wayland_seat_cancel_drag(void);
 void wayland_seat_set_keyboard_focus(Wayland_Surface *surface);
+void wayland_tablet_clear_all_tool_focus(void);
 void wayland_seat_update_pointer_focus(Wayland_Surface *surface, float64 surface_x, float64 surface_y);
 void lock_screen_handle_key(xkb_keycode_t xkb_keycode, xkb_keysym_t keysym, u32 active_modifiers);
 
@@ -405,6 +406,7 @@ void lock_screen_lock(void) {
     wayland_xdg_dismiss_popups();
     wayland_seat_set_keyboard_focus(NULL);
     wayland_seat_update_pointer_focus(NULL, 0.0, 0.0);
+    wayland_tablet_clear_all_tool_focus();
     window_reconfigure_all_mapped();
 
     backend_schedule_all_outputs();

@@ -63,6 +63,21 @@ void window_manager_handle_touch_motion(u32 time_milliseconds, s32 touch_id, flo
 void window_manager_handle_touch_up(u32 time_milliseconds, s32 touch_id);
 void window_manager_handle_touch_frame(void);
 void window_manager_handle_touch_cancel(void);
+Wayland_Tablet *wayland_tablet_add_device(const Tablet_Device_Description *description);
+void wayland_tablet_remove_device(Wayland_Tablet *tablet);
+Wayland_Tablet *wayland_tablet_find_by_backend_device(void *backend_device);
+Wayland_Tablet_Tool *wayland_tablet_add_tool(const Tablet_Tool_Description *description);
+void wayland_tablet_remove_tool(Wayland_Tablet_Tool *tool);
+Wayland_Tablet_Tool *wayland_tablet_find_tool(void *backend_tool, Wayland_Tablet *owner_tablet);
+Wayland_Tablet_Pad *wayland_tablet_add_pad(const Tablet_Pad_Description *description);
+void wayland_tablet_remove_pad(Wayland_Tablet_Pad *pad);
+Wayland_Tablet_Pad *wayland_tablet_find_pad_by_backend_device(void *backend_device);
+void window_manager_handle_tablet_tool_event(Wayland_Tablet *tablet, Wayland_Tablet_Tool *tool, const Tablet_Tool_Frame_Event *frame_event);
+void window_manager_handle_tablet_pad_button(Wayland_Tablet_Pad *pad, u32 time_milliseconds, u32 group_index, u32 mode, u32 button_index, bool pressed, bool is_mode_toggle);
+void window_manager_handle_tablet_pad_mode_switch(Wayland_Tablet_Pad *pad, u32 time_milliseconds, u32 group_index, u32 mode);
+void window_manager_handle_tablet_pad_ring(Wayland_Tablet_Pad *pad, u32 time_milliseconds, u32 ring_index, bool has_angle, float64 angle_degrees, bool is_stop, bool is_finger_source);
+void window_manager_handle_tablet_pad_strip(Wayland_Tablet_Pad *pad, u32 time_milliseconds, u32 strip_index, bool has_position, u32 position_value, bool is_stop, bool is_finger_source);
+void window_manager_handle_tablet_pad_dial(Wayland_Tablet_Pad *pad, u32 time_milliseconds, u32 dial_index, s32 delta_value120);
 void window_manager_handle_output_resized(Output *output, int width, int height);
 void window_manager_handle_output_frame(Output *output);
 

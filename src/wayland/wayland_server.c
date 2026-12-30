@@ -21,6 +21,10 @@ bool wayland_server_initialize(void) {
     wl_list_init(&wayland_state->keyboard_clients);
     wl_list_init(&wayland_state->pointer_clients);
     wl_list_init(&wayland_state->touch_clients);
+    wl_list_init(&wayland_state->tablet_seats);
+    wl_list_init(&wayland_state->tablets);
+    wl_list_init(&wayland_state->tablet_tools);
+    wl_list_init(&wayland_state->tablet_pads);
     wl_list_init(&wayland_state->output_clients);
     wl_list_init(&wayland_state->data_devices);
     wl_list_init(&wayland_state->data_sources);
@@ -76,6 +80,11 @@ bool wayland_server_initialize(void) {
         return false;
     }
 
+    if (!wayland_tablet_initialize()) {
+        fprintf(stderr, "Error: failed to initialize zwp_tablet_manager_v2\n");
+        return false;
+    }
+
     wayland_state->clock_timer_source = wl_event_loop_add_timer(wayland_state->event_loop, wayland_clock_timer_callback, NULL);
 
     if (wayland_state->clock_timer_source != NULL) {
@@ -107,6 +116,7 @@ void wayland_server_shutdown(void) {
     }
 
     wayland_dmabuf_shutdown();
+    wayland_tablet_shutdown();
     wayland_viewporter_shutdown();
     wayland_presentation_shutdown();
     wayland_seat_shutdown();

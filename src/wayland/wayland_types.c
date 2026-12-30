@@ -10,6 +10,7 @@
 #include "xdg-decoration-unstable-v1-server-protocol.h"
 #include "presentation-time-server-protocol.h"
 #include "viewporter-server-protocol.h"
+#include "tablet-v2-server-protocol.h"
 
 #define MAXIMUM_DMABUF_PLANES 4
 #define MAXIMUM_PENDING_XDG_CONFIGURES 64
@@ -17,6 +18,11 @@
 #define MAXIMUM_REGION_RECTANGLES 32
 #define MAXIMUM_PRESSED_KEYS 64
 #define MAXIMUM_TOUCH_POINTS 16
+#define MAXIMUM_TABLET_PATHS 4
+#define MAXIMUM_TABLET_TOOL_BUTTONS 16
+#define MAXIMUM_TABLET_PAD_GROUPS 16
+#define MAXIMUM_TABLET_PAD_BUTTONS 64
+#define MAXIMUM_TABLET_PAD_CONTROLS 16
 
 typedef struct wayland_input_serial_entry {
     u32 serial;
@@ -51,6 +57,7 @@ typedef enum {
     WAYLAND_SURFACE_ROLE_SUBSURFACE,
     WAYLAND_SURFACE_ROLE_CURSOR,
     WAYLAND_SURFACE_ROLE_DND_ICON,
+    WAYLAND_SURFACE_ROLE_TABLET_TOOL_CURSOR,
 } Wayland_Surface_Role;
 
 struct wayland_dmabuf_buffer {
@@ -355,6 +362,238 @@ typedef struct wayland_touch_point {
     float64 surface_y;
 } Wayland_Touch_Point;
 
+typedef struct tablet_device_description {
+    void *backend_device;
+    void *device_group;
+    const char *name;
+    u32 vendor_identifier;
+    u32 product_identifier;
+    bool has_vendor_product_identifier;
+    u32 bus_type;
+    bool has_bus_type;
+    const char *paths[MAXIMUM_TABLET_PATHS];
+    int path_count;
+} Tablet_Device_Description;
+
+typedef struct tablet_tool_description {
+    void *backend_tool;
+    Wayland_Tablet *owner_tablet;
+    u32 tool_type;
+    u64 hardware_serial;
+    bool has_hardware_serial;
+    u64 hardware_identifier_wacom;
+    bool has_hardware_identifier_wacom;
+    u32 capability_mask;
+} Tablet_Tool_Description;
+
+typedef struct tablet_tool_frame_event {
+    u32 time_milliseconds;
+    bool has_proximity_change;
+    bool proximity_in;
+    bool has_tip_change;
+    bool tip_down;
+    bool has_position;
+    float64 global_x;
+    float64 global_y;
+    bool has_pressure;
+    u32 pressure_value;
+    bool has_distance;
+    u32 distance_value;
+    bool has_tilt;
+    float64 tilt_x;
+    float64 tilt_y;
+    bool has_rotation;
+    float64 rotation_degrees;
+    bool has_slider;
+    s32 slider_value;
+    bool has_wheel;
+    float64 wheel_degrees;
+    s32 wheel_clicks;
+    bool has_button;
+    u32 button_code;
+    bool button_pressed;
+} Tablet_Tool_Frame_Event;
+
+typedef struct tablet_pad_group_description {
+    u32 mode_count;
+    u32 current_mode;
+    u32 buttons[MAXIMUM_TABLET_PAD_BUTTONS];
+    int button_count;
+    u32 rings[MAXIMUM_TABLET_PAD_CONTROLS];
+    int ring_count;
+    u32 strips[MAXIMUM_TABLET_PAD_CONTROLS];
+    int strip_count;
+    u32 dials[MAXIMUM_TABLET_PAD_CONTROLS];
+    int dial_count;
+} Tablet_Pad_Group_Description;
+
+typedef struct tablet_pad_description {
+    void *backend_device;
+    void *device_group;
+    Wayland_Tablet *attached_tablet;
+    const char *path;
+    u32 button_count;
+    u32 ring_count;
+    u32 strip_count;
+    u32 dial_count;
+    Tablet_Pad_Group_Description groups[MAXIMUM_TABLET_PAD_GROUPS];
+    int group_count;
+} Tablet_Pad_Description;
+
+typedef struct wayland_tablet_seat_client {
+    struct wl_list link;
+    struct wl_resource *resource;
+} Wayland_Tablet_Seat_Client;
+
+struct wayland_tablet {
+    struct wl_list link;
+    struct wl_list resources;
+    void *backend_device;
+    void *device_group;
+    char name[256];
+    u32 vendor_identifier;
+    u32 product_identifier;
+    bool has_vendor_product_identifier;
+    u32 bus_type;
+    bool has_bus_type;
+    char paths[MAXIMUM_TABLET_PATHS][256];
+    int path_count;
+    bool removed;
+};
+
+typedef struct wayland_tablet_resource {
+    struct wl_list link;
+    struct wl_resource *resource;
+    Wayland_Tablet *tablet;
+    Wayland_Tablet_Seat_Client *seat_client;
+} Wayland_Tablet_Resource;
+
+struct wayland_tablet_tool {
+    struct wl_list link;
+    struct wl_list resources;
+    void *backend_tool;
+    Wayland_Tablet *owner_tablet;
+    u32 tool_type;
+    u64 hardware_serial;
+    bool has_hardware_serial;
+    u64 hardware_identifier_wacom;
+    bool has_hardware_identifier_wacom;
+    u32 capability_mask;
+
+    bool in_proximity;
+    bool tip_down;
+    Wayland_Tablet *current_tablet;
+    Wayland_Surface *focus_surface;
+    Wayland_Surface *grab_surface;
+    float64 global_x;
+    float64 global_y;
+    float64 surface_x;
+    float64 surface_y;
+    u32 last_proximity_in_serial;
+    struct wl_client *last_proximity_in_client;
+
+    u32 pressed_buttons[MAXIMUM_TABLET_TOOL_BUTTONS];
+    int pressed_button_count;
+
+    bool pointer_emulation_active;
+    bool emulated_tip_down;
+    u32 emulated_buttons[MAXIMUM_TABLET_TOOL_BUTTONS];
+    int emulated_button_count;
+
+    bool cursor_hidden;
+    Wayland_Surface *cursor_surface;
+    int cursor_hotspot_x;
+    int cursor_hotspot_y;
+    bool removed;
+};
+
+typedef struct wayland_tablet_tool_resource {
+    struct wl_list link;
+    struct wl_resource *resource;
+    Wayland_Tablet_Tool *tool;
+    Wayland_Tablet_Seat_Client *seat_client;
+} Wayland_Tablet_Tool_Resource;
+
+struct wayland_tablet_pad_group {
+    Wayland_Tablet_Pad *pad;
+    u32 index;
+    u32 mode_count;
+    u32 current_mode;
+    u32 buttons[MAXIMUM_TABLET_PAD_BUTTONS];
+    int button_count;
+    u32 rings[MAXIMUM_TABLET_PAD_CONTROLS];
+    int ring_count;
+    u32 strips[MAXIMUM_TABLET_PAD_CONTROLS];
+    int strip_count;
+    u32 dials[MAXIMUM_TABLET_PAD_CONTROLS];
+    int dial_count;
+    u32 last_mode_switch_serial;
+    struct wl_client *last_mode_switch_client;
+    struct wl_list resources;
+};
+
+struct wayland_tablet_pad {
+    struct wl_list link;
+    struct wl_list resources;
+    void *backend_device;
+    void *device_group;
+    Wayland_Tablet *attached_tablet;
+    char path[256];
+    u32 button_count;
+    u32 ring_count;
+    u32 strip_count;
+    u32 dial_count;
+    Wayland_Tablet_Pad_Group groups[MAXIMUM_TABLET_PAD_GROUPS];
+    int group_count;
+    char button_feedback[MAXIMUM_TABLET_PAD_BUTTONS][128];
+    char ring_feedback[MAXIMUM_TABLET_PAD_CONTROLS][128];
+    char strip_feedback[MAXIMUM_TABLET_PAD_CONTROLS][128];
+    char dial_feedback[MAXIMUM_TABLET_PAD_CONTROLS][128];
+    Wayland_Surface *focus_surface;
+    Wayland_Tablet *focus_tablet;
+    bool removed;
+};
+
+typedef struct wayland_tablet_pad_resource {
+    struct wl_list link;
+    struct wl_resource *resource;
+    Wayland_Tablet_Pad *pad;
+    Wayland_Tablet_Seat_Client *seat_client;
+    struct wl_list group_resources;
+} Wayland_Tablet_Pad_Resource;
+
+typedef struct wayland_tablet_pad_group_resource {
+    struct wl_list link;
+    struct wl_list pad_link;
+    struct wl_resource *resource;
+    Wayland_Tablet_Pad_Group *group;
+    Wayland_Tablet_Pad_Resource *pad_resource;
+    struct wl_list ring_resources;
+    struct wl_list strip_resources;
+    struct wl_list dial_resources;
+} Wayland_Tablet_Pad_Group_Resource;
+
+typedef struct wayland_tablet_pad_ring_resource {
+    struct wl_list link;
+    struct wl_resource *resource;
+    Wayland_Tablet_Pad_Group *group;
+    u32 ring_index;
+} Wayland_Tablet_Pad_Ring_Resource;
+
+typedef struct wayland_tablet_pad_strip_resource {
+    struct wl_list link;
+    struct wl_resource *resource;
+    Wayland_Tablet_Pad_Group *group;
+    u32 strip_index;
+} Wayland_Tablet_Pad_Strip_Resource;
+
+typedef struct wayland_tablet_pad_dial_resource {
+    struct wl_list link;
+    struct wl_resource *resource;
+    Wayland_Tablet_Pad_Group *group;
+    u32 dial_index;
+} Wayland_Tablet_Pad_Dial_Resource;
+
 typedef struct wayland_data_source {
     struct wl_list link;
     struct wl_resource *resource;
@@ -396,6 +635,7 @@ struct wayland_state {
     struct wl_global *dmabuf_global;
     struct wl_global *presentation_global;
     struct wl_global *viewporter_global;
+    struct wl_global *tablet_manager_global;
     struct wl_global *seat_global;
     struct wl_global *data_device_manager_global;
 
@@ -409,6 +649,10 @@ struct wayland_state {
     struct wl_list keyboard_clients;
     struct wl_list pointer_clients;
     struct wl_list touch_clients;
+    struct wl_list tablet_seats;
+    struct wl_list tablets;
+    struct wl_list tablet_tools;
+    struct wl_list tablet_pads;
     struct wl_list output_clients;
     struct wl_list data_devices;
     struct wl_list data_sources;

@@ -10,6 +10,9 @@ struct input_state {
     float64 pointer_x;
     float64 pointer_y;
 
+    bool active_cursor_is_tablet_tool;
+    Wayland_Tablet_Tool *active_cursor_tool;
+
     Interactive_Grab_Mode grab_mode;
     u64 grabbed_window_id;
     u32 grab_resize_edges;
@@ -37,6 +40,14 @@ void wayland_seat_send_touch_motion(u32 time_milliseconds, s32 touch_id, float64
 void wayland_seat_send_touch_up(u32 time_milliseconds, s32 touch_id);
 void wayland_seat_send_touch_frame(void);
 void wayland_seat_send_touch_cancel(void);
+bool wayland_tablet_client_has_tool_resource(struct wl_client *client, Wayland_Tablet_Tool *tool);
+void wayland_tablet_tool_leave_focus(Wayland_Tablet_Tool *tool, u32 time_milliseconds, bool release_buttons);
+void wayland_tablet_tool_send_frame(Wayland_Tablet *tablet, Wayland_Tablet_Tool *tool, Wayland_Surface *target_surface, float64 surface_x, float64 surface_y, const Tablet_Tool_Frame_Event *frame_event);
+void wayland_tablet_pad_send_button(Wayland_Tablet_Pad *pad, u32 time_milliseconds, u32 group_index, u32 mode, u32 button_index, bool pressed, bool is_mode_toggle);
+void wayland_tablet_pad_send_mode_switch(Wayland_Tablet_Pad *pad, u32 time_milliseconds, u32 group_index, u32 mode);
+void wayland_tablet_pad_send_ring(Wayland_Tablet_Pad *pad, u32 time_milliseconds, u32 ring_index, bool has_angle, float64 angle_degrees, bool is_stop, bool is_finger_source);
+void wayland_tablet_pad_send_strip(Wayland_Tablet_Pad *pad, u32 time_milliseconds, u32 strip_index, bool has_position, u32 position_value, bool is_stop, bool is_finger_source);
+void wayland_tablet_pad_send_dial(Wayland_Tablet_Pad *pad, u32 time_milliseconds, u32 dial_index, s32 delta_value120);
 bool wayland_surface_accepts_input_at(const Wayland_Surface *surface, float64 local_x, float64 local_y);
 void wayland_xdg_dismiss_popups(void);
 void wayland_xdg_dismiss_grabbed_popups(void);
@@ -58,14 +69,37 @@ bool input_is_window_resizing(const Managed_Window *window) {
 }
 
 void input_state_initialize(void) {
-    input_state->pointer_x = 640.0;
-    input_state->pointer_y = 360.0;
-    input_state->grab_mode = INTERACTIVE_GRAB_NONE;
+    input_state->pointer_x                    = 640.0;
+    input_state->pointer_y                    = 360.0;
+    input_state->active_cursor_is_tablet_tool = false;
+    input_state->active_cursor_tool           = NULL;
+    input_state->grab_mode                    = INTERACTIVE_GRAB_NONE;
 }
 
 void input_state_shutdown(void) {
-    input_state->grab_mode         = INTERACTIVE_GRAB_NONE;
-    input_state->grabbed_window_id = 0;
+    input_state->active_cursor_is_tablet_tool = false;
+    input_state->active_cursor_tool           = NULL;
+    input_state->grab_mode                    = INTERACTIVE_GRAB_NONE;
+    input_state->grabbed_window_id            = 0;
+}
+
+void input_clear_active_tablet_cursor(Wayland_Tablet_Tool *tool) {
+    if (input_state == NULL) return;
+
+    if (tool == NULL || input_state->active_cursor_tool == tool) {
+        input_state->active_cursor_is_tablet_tool = false;
+        input_state->active_cursor_tool           = NULL;
+    }
+}
+
+Wayland_Tablet_Tool *input_get_active_cursor_tablet_tool(void) {
+    if (input_state == NULL || !input_state->active_cursor_is_tablet_tool) return NULL;
+
+    Wayland_Tablet_Tool *tool = input_state->active_cursor_tool;
+
+    if (tool == NULL || tool->removed || !tool->in_proximity) return NULL;
+
+    return tool;
 }
 
 void input_get_pointer_position(float32 *output_x, float32 *output_y) {
@@ -575,15 +609,19 @@ static void input_update_pointer_position_internal(u32 time_milliseconds) {
 }
 
 void window_manager_handle_pointer_motion_absolute(u32 time_milliseconds, float64 x, float64 y) {
-    input_state->pointer_x = x;
-    input_state->pointer_y = y;
+    input_state->active_cursor_is_tablet_tool = false;
+    input_state->active_cursor_tool           = NULL;
+    input_state->pointer_x                    = x;
+    input_state->pointer_y                    = y;
 
     input_update_pointer_position_internal(time_milliseconds);
 }
 
 void window_manager_handle_pointer_motion_relative(u32 time_milliseconds, float64 delta_x, float64 delta_y) {
-    input_state->pointer_x += delta_x;
-    input_state->pointer_y += delta_y;
+    input_state->active_cursor_is_tablet_tool = false;
+    input_state->active_cursor_tool           = NULL;
+    input_state->pointer_x                   += delta_x;
+    input_state->pointer_y                   += delta_y;
 
     input_update_pointer_position_internal(time_milliseconds);
 }
@@ -766,6 +804,461 @@ void window_manager_handle_touch_frame(void) {
 
 void window_manager_handle_touch_cancel(void) {
     wayland_seat_send_touch_cancel();
+}
+
+static bool input_find_surface_origin_in_tree(const Wayland_Surface *root, const Wayland_Surface *target, float64 origin_x, float64 origin_y, float64 *output_draw_x, float64 *output_draw_y, int depth) {
+    if (root == NULL || target == NULL || depth > 32) return false;
+
+    if (root == target) {
+        float64 draw_x = origin_x + (float64)root->buffer_offset_x;
+        float64 draw_y = origin_y + (float64)root->buffer_offset_y;
+
+        if (root->has_window_geometry) {
+            draw_x -= (float64)root->window_geometry.x;
+            draw_y -= (float64)root->window_geometry.y;
+        }
+
+        if (output_draw_x != NULL) *output_draw_x = draw_x;
+        if (output_draw_y != NULL) *output_draw_y = draw_y;
+        return true;
+    }
+
+    Wayland_Subsurface *subsurface = NULL;
+
+    wl_list_for_each(subsurface, &root->subsurfaces_above, link) {
+        if (input_find_surface_origin_in_tree(subsurface->surface, target,
+                                              origin_x + (float64)subsurface->position_x,
+                                              origin_y + (float64)subsurface->position_y,
+                                              output_draw_x, output_draw_y,
+                                              depth + 1)) {
+            return true;
+        }
+    }
+
+    wl_list_for_each(subsurface, &root->subsurfaces_below, link) {
+        if (input_find_surface_origin_in_tree(subsurface->surface, target,
+                                              origin_x + (float64)subsurface->position_x,
+                                              origin_y + (float64)subsurface->position_y,
+                                              output_draw_x, output_draw_y,
+                                              depth + 1)) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+static bool input_find_surface_origin(const Wayland_Surface *target, float64 *output_draw_x, float64 *output_draw_y, Managed_Window **output_window) {
+    if (output_window != NULL) *output_window = NULL;
+    if (target == NULL) return false;
+
+    Wayland_Xdg_Popup *popup = NULL;
+
+    wl_list_for_each(popup, &wayland_state->xdg_popups, link) {
+        if (!popup->mapped || popup->xdg_surface == NULL || popup->xdg_surface->surface == NULL) continue;
+        if (!wayland_xdg_popup_is_on_active_workspace(popup)) continue;
+
+        Rectangle_Integer global_geometry = { 0 };
+
+        if (!wayland_xdg_popup_get_global_geometry(popup, &global_geometry)) continue;
+
+        if (input_find_surface_origin_in_tree(popup->xdg_surface->surface, target,
+                                              (float64)global_geometry.x,
+                                              (float64)global_geometry.y,
+                                              output_draw_x, output_draw_y,
+                                              0)) {
+            return true;
+        }
+    }
+
+    int active_workspace = window_state->active_workspace_index;
+
+    for (int i = 0; i < window_state->windows.count; i++) {
+        Managed_Window *window = window_state->windows.data[i];
+
+        if (!window->mapped || window->workspace_index != active_workspace || window->surface == NULL) continue;
+
+        int border_width          = (window->mode == WINDOW_MODE_FULLSCREEN || window->mode == WINDOW_MODE_MAXIMIZED) ? 0 : settings.border_width;
+        Rectangle_Integer content = rectangle_integer_inset(window->logical_geometry, border_width);
+        float64 origin_x          = (float64)content.x;
+        float64 origin_y          = (float64)content.y;
+
+        if (window->mode == WINDOW_MODE_FULLSCREEN) {
+            int effective_width  = window->surface->has_window_geometry ? window->surface->window_geometry.width : window->surface->width;
+            int effective_height = window->surface->has_window_geometry ? window->surface->window_geometry.height : window->surface->height;
+
+            if (effective_width > 0 && effective_width < content.width) {
+                origin_x += (float64)(content.width - effective_width) * 0.5;
+            }
+
+            if (effective_height > 0 && effective_height < content.height) {
+                origin_y += (float64)(content.height - effective_height) * 0.5;
+            }
+        }
+
+        if (input_find_surface_origin_in_tree(window->surface, target, origin_x, origin_y, output_draw_x, output_draw_y, 0)) {
+            if (output_window != NULL) *output_window = window;
+            return true;
+        }
+    }
+
+    return false;
+}
+
+static u32 input_map_tablet_button_to_pointer_button(u32 button_code) {
+    switch (button_code) {
+        case BTN_STYLUS:
+            return BTN_RIGHT;
+        case BTN_STYLUS2:
+            return BTN_MIDDLE;
+        default:
+            return button_code;
+    }
+}
+
+static void input_tablet_end_pointer_emulation(Wayland_Tablet_Tool *tool, u32 time_milliseconds) {
+    if (tool == NULL || !tool->pointer_emulation_active) return;
+
+    for (int i = 0; i < tool->emulated_button_count; i++) {
+        wayland_seat_send_pointer_button(time_milliseconds, tool->emulated_buttons[i], false);
+    }
+
+    tool->emulated_button_count = 0;
+
+    if (tool->emulated_tip_down) {
+        wayland_seat_send_pointer_button(time_milliseconds, BTN_LEFT, false);
+        tool->emulated_tip_down = false;
+    }
+
+    tool->pointer_emulation_active = false;
+}
+
+static void input_tablet_track_emulated_button(Wayland_Tablet_Tool *tool, u32 pointer_button, bool pressed) {
+    if (tool == NULL) return;
+
+    if (pressed) {
+        for (int i = 0; i < tool->emulated_button_count; i++) {
+            if (tool->emulated_buttons[i] == pointer_button) return;
+        }
+
+        if (tool->emulated_button_count < MAXIMUM_TABLET_TOOL_BUTTONS) {
+            tool->emulated_buttons[tool->emulated_button_count++] = pointer_button;
+        }
+
+        return;
+    }
+
+    for (int i = 0; i < tool->emulated_button_count; i++) {
+        if (tool->emulated_buttons[i] == pointer_button) {
+            for (int shift_index = i + 1; shift_index < tool->emulated_button_count; shift_index++) {
+                tool->emulated_buttons[shift_index - 1] = tool->emulated_buttons[shift_index];
+            }
+
+            tool->emulated_button_count -= 1;
+            return;
+        }
+    }
+}
+
+static void input_tablet_finish_interactive_grab(void) {
+    Managed_Window *resized_window = NULL;
+
+    if (input_state->grab_mode == INTERACTIVE_GRAB_RESIZE) {
+        resized_window = window_find_by_id(input_state->grabbed_window_id);
+    }
+
+    input_state->grab_mode         = INTERACTIVE_GRAB_NONE;
+    input_state->grabbed_window_id = 0;
+    input_state->grab_resize_edges = XDG_TOPLEVEL_RESIZE_EDGE_NONE;
+
+    Output *output = backend_get_primary_output();
+
+    if (output != NULL) {
+        layout_arrange_workspace(output, window_state->active_workspace_index);
+    }
+
+    if (resized_window != NULL && resized_window->mapped) {
+        wayland_xdg_toplevel_send_configure_for_window_forced(resized_window, resized_window->id == window_state->focused_window_id);
+    }
+}
+
+void window_manager_handle_tablet_tool_event(Wayland_Tablet *tablet, Wayland_Tablet_Tool *tool, const Tablet_Tool_Frame_Event *frame_event) {
+    if (tool == NULL || tool->removed || frame_event == NULL) return;
+
+    bool leaving_proximity = (frame_event->has_proximity_change && !frame_event->proximity_in);
+
+    if (frame_event->has_proximity_change && frame_event->proximity_in) {
+        tool->in_proximity   = true;
+        tool->current_tablet = tablet;
+    }
+
+    if (frame_event->has_position) {
+        tool->global_x         = frame_event->global_x;
+        tool->global_y         = frame_event->global_y;
+        input_state->pointer_x = frame_event->global_x;
+        input_state->pointer_y = frame_event->global_y;
+        input_clamp_pointer_to_output();
+        tool->global_x         = input_state->pointer_x;
+        tool->global_y         = input_state->pointer_y;
+    }
+
+    if (tool->in_proximity && !leaving_proximity) {
+        input_state->active_cursor_is_tablet_tool = true;
+        input_state->active_cursor_tool           = tool;
+    }
+
+    if (leaving_proximity) {
+        if (input_state->grab_mode != INTERACTIVE_GRAB_NONE) {
+            input_tablet_finish_interactive_grab();
+        }
+
+        if (wayland_seat_drag_is_active()) {
+            wayland_seat_drag_handle_drop();
+        }
+
+        input_tablet_end_pointer_emulation(tool, frame_event->time_milliseconds);
+        wayland_tablet_tool_send_frame(tablet, tool, NULL, 0.0, 0.0, frame_event);
+        input_clear_active_tablet_cursor(tool);
+        backend_schedule_all_outputs();
+        return;
+    }
+
+    if (lock_screen_is_locked()) {
+        backend_schedule_all_outputs();
+        return;
+    }
+
+    if (launcher_is_open()) {
+        Output *output = backend_get_primary_output();
+
+        if (frame_event->has_position) {
+            launcher_handle_pointer_motion(output, input_state->pointer_x, input_state->pointer_y);
+        }
+
+        if (frame_event->has_tip_change) {
+            if (frame_event->tip_down && !launcher_is_scrollbar_dragging() &&
+                bar_hit_test_launcher_button(output, (int)input_state->pointer_x, (int)input_state->pointer_y)) {
+                launcher_close();
+            } else {
+                launcher_handle_pointer_button(output, input_state->pointer_x, input_state->pointer_y, BTN_LEFT, frame_event->tip_down);
+            }
+        }
+
+        return;
+    }
+
+    if (frame_event->has_tip_change && !frame_event->tip_down) {
+        if (wayland_seat_drag_is_active()) {
+            wayland_seat_drag_handle_drop();
+            tool->tip_down = false;
+            backend_schedule_all_outputs();
+            return;
+        }
+
+        if (input_state->grab_mode != INTERACTIVE_GRAB_NONE) {
+            input_tablet_finish_interactive_grab();
+            tool->tip_down = false;
+            backend_schedule_all_outputs();
+            return;
+        }
+    }
+
+    if (input_state->grab_mode != INTERACTIVE_GRAB_NONE) {
+        if (frame_event->has_position) {
+            input_update_pointer_position_internal(frame_event->time_milliseconds);
+        }
+
+        return;
+    }
+
+    if (wayland_seat_drag_is_active()) {
+        if (frame_event->has_position) {
+            float64 drag_surface_x   = 0.0;
+            float64 drag_surface_y   = 0.0;
+            Wayland_Surface *surface = input_find_surface_at(tool->global_x, tool->global_y, &drag_surface_x, &drag_surface_y, NULL);
+
+            wayland_seat_drag_handle_motion(surface, frame_event->time_milliseconds, drag_surface_x, drag_surface_y);
+            backend_schedule_all_outputs();
+        }
+
+        return;
+    }
+
+    if (frame_event->has_tip_change && frame_event->tip_down && !bar_active_workspace_has_fullscreen()) {
+        Output *output = backend_get_primary_output();
+
+        if (bar_hit_test_launcher_button(output, (int)tool->global_x, (int)tool->global_y)) {
+            launcher_toggle();
+            return;
+        }
+
+        int clicked_workspace = bar_hit_test_workspace(output, (int)tool->global_x, (int)tool->global_y);
+
+        if (clicked_workspace >= 0) {
+            window_switch_workspace(clicked_workspace);
+            return;
+        }
+    }
+
+    float64 surface_x        = 0.0;
+    float64 surface_y        = 0.0;
+    Managed_Window *window   = NULL;
+    Wayland_Surface *surface = NULL;
+
+    bool has_implicit_grab = (tool->grab_surface != NULL && (tool->tip_down || tool->pressed_button_count > 0));
+
+    if (has_implicit_grab) {
+        float64 draw_x = 0.0;
+        float64 draw_y = 0.0;
+
+        if (input_find_surface_origin(tool->grab_surface, &draw_x, &draw_y, &window)) {
+            surface   = tool->grab_surface;
+            surface_x = tool->global_x - draw_x;
+            surface_y = tool->global_y - draw_y;
+        } else {
+            tool->grab_surface = NULL;
+        }
+    }
+
+    if (surface == NULL) {
+        surface = input_find_surface_at(tool->global_x, tool->global_y, &surface_x, &surface_y, &window);
+    }
+
+    if (input_is_compositor_modifier_active() && window != NULL) {
+        if (frame_event->has_tip_change && frame_event->tip_down) {
+            window_focus(window);
+            input_begin_interactive_move(window);
+            return;
+        }
+
+        if (frame_event->has_button && frame_event->button_pressed && frame_event->button_code == BTN_STYLUS) {
+            window_focus(window);
+            input_begin_interactive_resize(window);
+            return;
+        }
+    }
+
+    if (frame_event->has_tip_change && frame_event->tip_down) {
+        if (wayland_xdg_has_active_popup_grab()) {
+            struct wl_client *grab_client = wayland_xdg_get_popup_grab_client();
+
+            if (surface == NULL || surface->resource == NULL || wl_resource_get_client(surface->resource) != grab_client) {
+                wayland_xdg_dismiss_grabbed_popups();
+            }
+        }
+
+        if (window != NULL) {
+            window_focus(window);
+        } else if (surface == NULL) {
+            wayland_xdg_dismiss_popups();
+        }
+    } else if (settings.focus_follows_pointer && window != NULL && window->id != window_state->focused_window_id) {
+        window_focus(window);
+    }
+
+    if (!has_implicit_grab && wayland_xdg_has_active_popup_grab()) {
+        struct wl_client *grab_client = wayland_xdg_get_popup_grab_client();
+
+        if (surface == NULL || surface->resource == NULL || wl_resource_get_client(surface->resource) != grab_client) {
+            surface = NULL;
+        }
+    }
+
+    if (surface == NULL || surface->resource == NULL) {
+        if (tool->focus_surface != NULL) {
+            wayland_tablet_tool_leave_focus(tool, frame_event->time_milliseconds, false);
+        }
+
+        if (tool->pointer_emulation_active) {
+            input_tablet_end_pointer_emulation(tool, frame_event->time_milliseconds);
+            wayland_seat_update_pointer_focus(NULL, 0.0, 0.0);
+        }
+
+        if (frame_event->has_tip_change) {
+            tool->tip_down = frame_event->tip_down;
+        }
+
+        backend_schedule_all_outputs();
+        return;
+    }
+
+    struct wl_client *target_client = wl_resource_get_client(surface->resource);
+
+    if (wayland_tablet_client_has_tool_resource(target_client, tool)) {
+        if (tool->pointer_emulation_active) {
+            input_tablet_end_pointer_emulation(tool, frame_event->time_milliseconds);
+        }
+
+        if ((frame_event->has_tip_change && frame_event->tip_down) || (frame_event->has_button && frame_event->button_pressed)) {
+            tool->grab_surface = surface;
+        }
+
+        wayland_tablet_tool_send_frame(tablet, tool, surface, surface_x, surface_y, frame_event);
+
+        if (!tool->tip_down && tool->pressed_button_count == 0) {
+            tool->grab_surface = NULL;
+        }
+    } else {
+        if (tool->focus_surface != NULL) {
+            wayland_tablet_tool_leave_focus(tool, frame_event->time_milliseconds, false);
+        }
+
+        tool->pointer_emulation_active = true;
+        wayland_seat_update_pointer_focus(surface, surface_x, surface_y);
+
+        if (frame_event->has_position) {
+            wayland_seat_send_pointer_motion(surface, frame_event->time_milliseconds, surface_x, surface_y);
+        }
+
+        if (frame_event->has_wheel && frame_event->wheel_degrees != 0.0) {
+            s32 value120 = frame_event->wheel_clicks * 120;
+            wayland_seat_send_pointer_axis_detailed(frame_event->time_milliseconds, false, frame_event->wheel_degrees, value120, WL_POINTER_AXIS_SOURCE_WHEEL, false);
+        }
+
+        if (frame_event->has_tip_change) {
+            tool->emulated_tip_down = frame_event->tip_down;
+            tool->tip_down          = frame_event->tip_down;
+            wayland_seat_send_pointer_button(frame_event->time_milliseconds, BTN_LEFT, frame_event->tip_down);
+        }
+
+        if (frame_event->has_button) {
+            u32 pointer_button = input_map_tablet_button_to_pointer_button(frame_event->button_code);
+            input_tablet_track_emulated_button(tool, pointer_button, frame_event->button_pressed);
+            wayland_seat_send_pointer_button(frame_event->time_milliseconds, pointer_button, frame_event->button_pressed);
+        }
+    }
+
+    backend_schedule_all_outputs();
+}
+
+void window_manager_handle_tablet_pad_button(Wayland_Tablet_Pad *pad, u32 time_milliseconds, u32 group_index, u32 mode, u32 button_index, bool pressed, bool is_mode_toggle) {
+    if (lock_screen_is_locked() || launcher_is_open()) return;
+
+    wayland_tablet_pad_send_button(pad, time_milliseconds, group_index, mode, button_index, pressed, is_mode_toggle);
+}
+
+void window_manager_handle_tablet_pad_mode_switch(Wayland_Tablet_Pad *pad, u32 time_milliseconds, u32 group_index, u32 mode) {
+    if (lock_screen_is_locked() || launcher_is_open()) return;
+
+    wayland_tablet_pad_send_mode_switch(pad, time_milliseconds, group_index, mode);
+}
+
+void window_manager_handle_tablet_pad_ring(Wayland_Tablet_Pad *pad, u32 time_milliseconds, u32 ring_index, bool has_angle, float64 angle_degrees, bool is_stop, bool is_finger_source) {
+    if (lock_screen_is_locked() || launcher_is_open()) return;
+
+    wayland_tablet_pad_send_ring(pad, time_milliseconds, ring_index, has_angle, angle_degrees, is_stop, is_finger_source);
+}
+
+void window_manager_handle_tablet_pad_strip(Wayland_Tablet_Pad *pad, u32 time_milliseconds, u32 strip_index, bool has_position, u32 position_value, bool is_stop, bool is_finger_source) {
+    if (lock_screen_is_locked() || launcher_is_open()) return;
+
+    wayland_tablet_pad_send_strip(pad, time_milliseconds, strip_index, has_position, position_value, is_stop, is_finger_source);
+}
+
+void window_manager_handle_tablet_pad_dial(Wayland_Tablet_Pad *pad, u32 time_milliseconds, u32 dial_index, s32 delta_value120) {
+    if (lock_screen_is_locked() || launcher_is_open()) return;
+
+    wayland_tablet_pad_send_dial(pad, time_milliseconds, dial_index, delta_value120);
 }
 
 void window_manager_handle_output_resized(Output *output, int width, int height) {

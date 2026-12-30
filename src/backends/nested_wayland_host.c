@@ -34,6 +34,62 @@
 #include <wayland-egl.h>
 
 #include "xdg-shell-client-protocol.h"
+#include "tablet-v2-client-protocol.h"
+
+#define NESTED_MAXIMUM_TABLET_PATHS 4
+#define NESTED_MAXIMUM_TABLET_PAD_GROUPS 16
+#define NESTED_MAXIMUM_TABLET_PAD_BUTTONS 64
+#define NESTED_MAXIMUM_TABLET_PAD_CONTROLS 16
+
+typedef struct nested_tablet_tool_frame {
+    uint32_t time_milliseconds;
+    bool has_proximity_change;
+    bool proximity_in;
+    bool has_tip_change;
+    bool tip_down;
+    bool has_position;
+    double global_x;
+    double global_y;
+    bool has_pressure;
+    uint32_t pressure_value;
+    bool has_distance;
+    uint32_t distance_value;
+    bool has_tilt;
+    double tilt_x;
+    double tilt_y;
+    bool has_rotation;
+    double rotation_degrees;
+    bool has_slider;
+    int32_t slider_value;
+    bool has_wheel;
+    double wheel_degrees;
+    int32_t wheel_clicks;
+    bool has_button;
+    uint32_t button_code;
+    bool button_pressed;
+} Nested_Tablet_Tool_Frame;
+
+typedef struct nested_tablet_pad_group_info {
+    uint32_t mode_count;
+    uint32_t buttons[NESTED_MAXIMUM_TABLET_PAD_BUTTONS];
+    int button_count;
+    uint32_t rings[NESTED_MAXIMUM_TABLET_PAD_CONTROLS];
+    int ring_count;
+    uint32_t strips[NESTED_MAXIMUM_TABLET_PAD_CONTROLS];
+    int strip_count;
+    uint32_t dials[NESTED_MAXIMUM_TABLET_PAD_CONTROLS];
+    int dial_count;
+} Nested_Tablet_Pad_Group_Info;
+
+typedef struct nested_tablet_pad_info {
+    char path[256];
+    uint32_t button_count;
+    uint32_t ring_count;
+    uint32_t strip_count;
+    uint32_t dial_count;
+    Nested_Tablet_Pad_Group_Info groups[NESTED_MAXIMUM_TABLET_PAD_GROUPS];
+    int group_count;
+} Nested_Tablet_Pad_Info;
 
 typedef struct nested_wayland_host_callbacks {
     void *user_data;
@@ -46,7 +102,98 @@ typedef struct nested_wayland_host_callbacks {
     void (*on_pointer_button)(void *user_data, uint32_t time_milliseconds, uint32_t button_code, bool pressed);
     void (*on_pointer_axis)(void *user_data, uint32_t time_milliseconds, bool horizontal, double delta_value);
     void (*on_frame_ready)(void *user_data);
+    void (*on_tablet_added)(void *user_data, void *host_tablet, const char *name, uint32_t vendor_identifier, uint32_t product_identifier, bool has_vendor_product_identifier, uint32_t bus_type, bool has_bus_type, const char *const *paths, int path_count);
+    void (*on_tablet_removed)(void *user_data, void *host_tablet);
+    void (*on_tablet_tool_added)(void *user_data, void *host_tool, uint32_t tool_type, uint64_t hardware_serial, bool has_hardware_serial, uint64_t hardware_identifier_wacom, bool has_hardware_identifier_wacom, uint32_t capability_mask);
+    void (*on_tablet_tool_removed)(void *user_data, void *host_tool);
+    void (*on_tablet_tool_frame)(void *user_data, void *host_tablet, void *host_tool, const Nested_Tablet_Tool_Frame *frame);
+    void (*on_tablet_pad_added)(void *user_data, void *host_pad, const Nested_Tablet_Pad_Info *info);
+    void (*on_tablet_pad_removed)(void *user_data, void *host_pad);
+    void (*on_tablet_pad_button)(void *user_data, void *host_pad, uint32_t time_milliseconds, uint32_t button_index, bool pressed);
+    void (*on_tablet_pad_mode_switch)(void *user_data, void *host_pad, uint32_t time_milliseconds, uint32_t group_index, uint32_t mode);
+    void (*on_tablet_pad_ring)(void *user_data, void *host_pad, uint32_t time_milliseconds, uint32_t ring_index, bool has_angle, double angle_degrees, bool is_stop, bool is_finger_source);
+    void (*on_tablet_pad_strip)(void *user_data, void *host_pad, uint32_t time_milliseconds, uint32_t strip_index, bool has_position, uint32_t position_value, bool is_stop, bool is_finger_source);
+    void (*on_tablet_pad_dial)(void *user_data, void *host_pad, uint32_t time_milliseconds, uint32_t dial_index, int32_t delta_value120);
 } Nested_Wayland_Host_Callbacks;
+
+typedef struct host_tablet_entry {
+    struct wl_list link;
+    struct nested_wayland_host *host;
+    struct zwp_tablet_v2 *proxy;
+    char name[256];
+    uint32_t vendor_identifier;
+    uint32_t product_identifier;
+    bool has_vendor_product_identifier;
+    uint32_t bus_type;
+    bool has_bus_type;
+    char paths[NESTED_MAXIMUM_TABLET_PATHS][256];
+    int path_count;
+} Host_Tablet_Entry;
+
+typedef struct host_tablet_tool_entry {
+    struct wl_list link;
+    struct nested_wayland_host *host;
+    struct zwp_tablet_tool_v2 *proxy;
+    uint32_t tool_type;
+    uint64_t hardware_serial;
+    bool has_hardware_serial;
+    uint64_t hardware_identifier_wacom;
+    bool has_hardware_identifier_wacom;
+    uint32_t capability_mask;
+    Host_Tablet_Entry *current_tablet;
+    Nested_Tablet_Tool_Frame pending_frame;
+} Host_Tablet_Tool_Entry;
+
+struct host_tablet_pad_entry;
+
+typedef struct host_tablet_pad_ring_entry {
+    struct wl_list link;
+    struct host_tablet_pad_entry *pad;
+    struct zwp_tablet_pad_ring_v2 *proxy;
+    uint32_t ring_index;
+    bool pending_has_angle;
+    double pending_angle;
+    bool pending_is_stop;
+    bool pending_is_finger_source;
+} Host_Tablet_Pad_Ring_Entry;
+
+typedef struct host_tablet_pad_strip_entry {
+    struct wl_list link;
+    struct host_tablet_pad_entry *pad;
+    struct zwp_tablet_pad_strip_v2 *proxy;
+    uint32_t strip_index;
+    bool pending_has_position;
+    uint32_t pending_position;
+    bool pending_is_stop;
+    bool pending_is_finger_source;
+} Host_Tablet_Pad_Strip_Entry;
+
+typedef struct host_tablet_pad_dial_entry {
+    struct wl_list link;
+    struct host_tablet_pad_entry *pad;
+    struct zwp_tablet_pad_dial_v2 *proxy;
+    uint32_t dial_index;
+    bool pending_has_delta;
+    int32_t pending_delta;
+} Host_Tablet_Pad_Dial_Entry;
+
+typedef struct host_tablet_pad_group_entry {
+    struct wl_list link;
+    struct host_tablet_pad_entry *pad;
+    struct zwp_tablet_pad_group_v2 *proxy;
+    uint32_t group_index;
+    struct wl_list rings;
+    struct wl_list strips;
+    struct wl_list dials;
+} Host_Tablet_Pad_Group_Entry;
+
+typedef struct host_tablet_pad_entry {
+    struct wl_list link;
+    struct nested_wayland_host *host;
+    struct zwp_tablet_pad_v2 *proxy;
+    Nested_Tablet_Pad_Info info;
+    struct wl_list groups;
+} Host_Tablet_Pad_Entry;
 
 typedef struct nested_wayland_host {
     struct wl_display *display;
@@ -56,6 +203,11 @@ typedef struct nested_wayland_host {
     struct wl_seat *seat;
     struct wl_keyboard *keyboard;
     struct wl_pointer *pointer;
+    struct zwp_tablet_manager_v2 *tablet_manager;
+    struct zwp_tablet_seat_v2 *tablet_seat;
+    struct wl_list host_tablets;
+    struct wl_list host_tablet_tools;
+    struct wl_list host_tablet_pads;
 
     struct wl_surface *surface;
     struct xdg_surface *xdg_surface;
@@ -296,6 +448,819 @@ static const struct wl_seat_listener host_seat_listener = {
     .name         = host_seat_name,
 };
 
+static void host_ensure_tablet_seat(Nested_Wayland_Host *host);
+
+static void host_tablet_entry_destroy(Host_Tablet_Entry *entry) {
+    if (entry == NULL) return;
+
+    if (entry->proxy != NULL) {
+        zwp_tablet_v2_destroy(entry->proxy);
+        entry->proxy = NULL;
+    }
+
+    wl_list_remove(&entry->link);
+    free(entry);
+}
+
+static void host_tablet_tool_entry_destroy(Host_Tablet_Tool_Entry *entry) {
+    if (entry == NULL) return;
+
+    if (entry->proxy != NULL) {
+        zwp_tablet_tool_v2_destroy(entry->proxy);
+        entry->proxy = NULL;
+    }
+
+    wl_list_remove(&entry->link);
+    free(entry);
+}
+
+static void host_tablet_pad_entry_destroy(Host_Tablet_Pad_Entry *entry) {
+    if (entry == NULL) return;
+
+    Host_Tablet_Pad_Group_Entry *group           = NULL;
+    Host_Tablet_Pad_Group_Entry *temporary_group = NULL;
+
+    wl_list_for_each_safe(group, temporary_group, &entry->groups, link) {
+        Host_Tablet_Pad_Ring_Entry *ring           = NULL;
+        Host_Tablet_Pad_Ring_Entry *temporary_ring = NULL;
+
+        wl_list_for_each_safe(ring, temporary_ring, &group->rings, link) {
+            if (ring->proxy != NULL) zwp_tablet_pad_ring_v2_destroy(ring->proxy);
+            wl_list_remove(&ring->link);
+            free(ring);
+        }
+
+        Host_Tablet_Pad_Strip_Entry *strip           = NULL;
+        Host_Tablet_Pad_Strip_Entry *temporary_strip = NULL;
+
+        wl_list_for_each_safe(strip, temporary_strip, &group->strips, link) {
+            if (strip->proxy != NULL) zwp_tablet_pad_strip_v2_destroy(strip->proxy);
+            wl_list_remove(&strip->link);
+            free(strip);
+        }
+
+        Host_Tablet_Pad_Dial_Entry *dial           = NULL;
+        Host_Tablet_Pad_Dial_Entry *temporary_dial = NULL;
+
+        wl_list_for_each_safe(dial, temporary_dial, &group->dials, link) {
+            if (dial->proxy != NULL) zwp_tablet_pad_dial_v2_destroy(dial->proxy);
+            wl_list_remove(&dial->link);
+            free(dial);
+        }
+
+        if (group->proxy != NULL) zwp_tablet_pad_group_v2_destroy(group->proxy);
+        wl_list_remove(&group->link);
+        free(group);
+    }
+
+    if (entry->proxy != NULL) {
+        zwp_tablet_pad_v2_destroy(entry->proxy);
+        entry->proxy = NULL;
+    }
+
+    wl_list_remove(&entry->link);
+    free(entry);
+}
+
+static void host_tablet_name(void *data, struct zwp_tablet_v2 *proxy, const char *name) {
+    (void)proxy;
+
+    Host_Tablet_Entry *entry = data;
+
+    if (name != NULL) {
+        snprintf(entry->name, sizeof(entry->name), "%s", name);
+    }
+}
+
+static void host_tablet_id(void *data, struct zwp_tablet_v2 *proxy, uint32_t vendor_identifier, uint32_t product_identifier) {
+    (void)proxy;
+
+    Host_Tablet_Entry *entry             = data;
+    entry->vendor_identifier             = vendor_identifier;
+    entry->product_identifier            = product_identifier;
+    entry->has_vendor_product_identifier = true;
+}
+
+static void host_tablet_path(void *data, struct zwp_tablet_v2 *proxy, const char *path) {
+    (void)proxy;
+
+    Host_Tablet_Entry *entry = data;
+
+    if (path != NULL && path[0] != '\0' && entry->path_count < NESTED_MAXIMUM_TABLET_PATHS) {
+        snprintf(entry->paths[entry->path_count], sizeof(entry->paths[0]), "%s", path);
+        entry->path_count += 1;
+    }
+}
+
+static void host_tablet_bustype(void *data, struct zwp_tablet_v2 *proxy, uint32_t bus_type) {
+    (void)proxy;
+
+    Host_Tablet_Entry *entry = data;
+    entry->bus_type          = bus_type;
+    entry->has_bus_type      = true;
+}
+
+static void host_tablet_done(void *data, struct zwp_tablet_v2 *proxy) {
+    (void)proxy;
+
+    Host_Tablet_Entry *entry = data;
+
+    if (entry->host->callbacks.on_tablet_added != NULL) {
+        const char *path_pointers[NESTED_MAXIMUM_TABLET_PATHS];
+
+        for (int i = 0; i < entry->path_count; i++) {
+            path_pointers[i] = entry->paths[i];
+        }
+
+        entry->host->callbacks.on_tablet_added(entry->host->callbacks.user_data,
+                                                 entry,
+                                                 entry->name,
+                                                 entry->vendor_identifier,
+                                                 entry->product_identifier,
+                                                 entry->has_vendor_product_identifier,
+                                                 entry->bus_type,
+                                                 entry->has_bus_type,
+                                                 path_pointers,
+                                                 entry->path_count);
+    }
+}
+
+static void host_tablet_removed(void *data, struct zwp_tablet_v2 *proxy) {
+    (void)proxy;
+
+    Host_Tablet_Entry *entry = data;
+
+    if (entry->host->callbacks.on_tablet_removed != NULL) {
+        entry->host->callbacks.on_tablet_removed(entry->host->callbacks.user_data, entry);
+    }
+
+    host_tablet_entry_destroy(entry);
+}
+
+static const struct zwp_tablet_v2_listener host_tablet_listener = {
+    .name    = host_tablet_name,
+    .id      = host_tablet_id,
+    .path    = host_tablet_path,
+    .done    = host_tablet_done,
+    .removed = host_tablet_removed,
+    .bustype = host_tablet_bustype,
+};
+
+static void host_tablet_tool_type(void *data, struct zwp_tablet_tool_v2 *proxy, uint32_t tool_type) {
+    (void)proxy;
+
+    Host_Tablet_Tool_Entry *entry = data;
+    entry->tool_type              = tool_type;
+}
+
+static void host_tablet_tool_hardware_serial(void *data, struct zwp_tablet_tool_v2 *proxy, uint32_t serial_high, uint32_t serial_low) {
+    (void)proxy;
+
+    Host_Tablet_Tool_Entry *entry = data;
+    entry->hardware_serial        = ((uint64_t)serial_high << 32) | (uint64_t)serial_low;
+    entry->has_hardware_serial    = true;
+}
+
+static void host_tablet_tool_hardware_id_wacom(void *data, struct zwp_tablet_tool_v2 *proxy, uint32_t identifier_high, uint32_t identifier_low) {
+    (void)proxy;
+
+    Host_Tablet_Tool_Entry *entry        = data;
+    entry->hardware_identifier_wacom     = ((uint64_t)identifier_high << 32) | (uint64_t)identifier_low;
+    entry->has_hardware_identifier_wacom = true;
+}
+
+static void host_tablet_tool_capability(void *data, struct zwp_tablet_tool_v2 *proxy, uint32_t capability) {
+    (void)proxy;
+
+    Host_Tablet_Tool_Entry *entry = data;
+
+    if (capability < 32U) {
+        entry->capability_mask |= (1U << capability);
+    }
+}
+
+static void host_tablet_tool_done(void *data, struct zwp_tablet_tool_v2 *proxy) {
+    (void)proxy;
+
+    Host_Tablet_Tool_Entry *entry = data;
+
+    if (entry->host->callbacks.on_tablet_tool_added != NULL) {
+        entry->host->callbacks.on_tablet_tool_added(entry->host->callbacks.user_data,
+                                                      entry,
+                                                      entry->tool_type,
+                                                      entry->hardware_serial,
+                                                      entry->has_hardware_serial,
+                                                      entry->hardware_identifier_wacom,
+                                                      entry->has_hardware_identifier_wacom,
+                                                      entry->capability_mask);
+    }
+}
+
+static void host_tablet_tool_removed(void *data, struct zwp_tablet_tool_v2 *proxy) {
+    (void)proxy;
+
+    Host_Tablet_Tool_Entry *entry = data;
+
+    if (entry->host->callbacks.on_tablet_tool_removed != NULL) {
+        entry->host->callbacks.on_tablet_tool_removed(entry->host->callbacks.user_data, entry);
+    }
+
+    host_tablet_tool_entry_destroy(entry);
+}
+
+static void host_tablet_tool_proximity_in(void *data, struct zwp_tablet_tool_v2 *proxy, uint32_t serial, struct zwp_tablet_v2 *tablet_proxy, struct wl_surface *surface) {
+    (void)surface;
+
+    Host_Tablet_Tool_Entry *entry = data;
+    zwp_tablet_tool_v2_set_cursor(proxy, serial, NULL, 0, 0);
+
+    entry->current_tablet                     = (tablet_proxy != NULL) ? zwp_tablet_v2_get_user_data(tablet_proxy) : NULL;
+    entry->pending_frame.has_proximity_change = true;
+    entry->pending_frame.proximity_in         = true;
+}
+
+static void host_tablet_tool_proximity_out(void *data, struct zwp_tablet_tool_v2 *proxy) {
+    (void)proxy;
+
+    Host_Tablet_Tool_Entry *entry             = data;
+    entry->pending_frame.has_proximity_change = true;
+    entry->pending_frame.proximity_in         = false;
+}
+
+static void host_tablet_tool_down(void *data, struct zwp_tablet_tool_v2 *proxy, uint32_t serial) {
+    (void)proxy;
+    (void)serial;
+
+    Host_Tablet_Tool_Entry *entry       = data;
+    entry->pending_frame.has_tip_change = true;
+    entry->pending_frame.tip_down       = true;
+}
+
+static void host_tablet_tool_up(void *data, struct zwp_tablet_tool_v2 *proxy) {
+    (void)proxy;
+
+    Host_Tablet_Tool_Entry *entry       = data;
+    entry->pending_frame.has_tip_change = true;
+    entry->pending_frame.tip_down       = false;
+}
+
+static void host_tablet_tool_motion(void *data, struct zwp_tablet_tool_v2 *proxy, wl_fixed_t x, wl_fixed_t y) {
+    (void)proxy;
+
+    Host_Tablet_Tool_Entry *entry     = data;
+    entry->pending_frame.has_position = true;
+    entry->pending_frame.global_x     = wl_fixed_to_double(x);
+    entry->pending_frame.global_y     = wl_fixed_to_double(y);
+}
+
+static void host_tablet_tool_pressure(void *data, struct zwp_tablet_tool_v2 *proxy, uint32_t pressure) {
+    (void)proxy;
+
+    Host_Tablet_Tool_Entry *entry       = data;
+    entry->pending_frame.has_pressure   = true;
+    entry->pending_frame.pressure_value = pressure;
+}
+
+static void host_tablet_tool_distance(void *data, struct zwp_tablet_tool_v2 *proxy, uint32_t distance) {
+    (void)proxy;
+
+    Host_Tablet_Tool_Entry *entry       = data;
+    entry->pending_frame.has_distance   = true;
+    entry->pending_frame.distance_value = distance;
+}
+
+static void host_tablet_tool_tilt(void *data, struct zwp_tablet_tool_v2 *proxy, wl_fixed_t tilt_x, wl_fixed_t tilt_y) {
+    (void)proxy;
+
+    Host_Tablet_Tool_Entry *entry = data;
+    entry->pending_frame.has_tilt = true;
+    entry->pending_frame.tilt_x   = wl_fixed_to_double(tilt_x);
+    entry->pending_frame.tilt_y   = wl_fixed_to_double(tilt_y);
+}
+
+static void host_tablet_tool_rotation(void *data, struct zwp_tablet_tool_v2 *proxy, wl_fixed_t degrees) {
+    (void)proxy;
+
+    Host_Tablet_Tool_Entry *entry         = data;
+    entry->pending_frame.has_rotation     = true;
+    entry->pending_frame.rotation_degrees = wl_fixed_to_double(degrees);
+}
+
+static void host_tablet_tool_slider(void *data, struct zwp_tablet_tool_v2 *proxy, int32_t position) {
+    (void)proxy;
+
+    Host_Tablet_Tool_Entry *entry     = data;
+    entry->pending_frame.has_slider   = true;
+    entry->pending_frame.slider_value = position;
+}
+
+static void host_tablet_tool_wheel(void *data, struct zwp_tablet_tool_v2 *proxy, wl_fixed_t degrees, int32_t clicks) {
+    (void)proxy;
+
+    Host_Tablet_Tool_Entry *entry      = data;
+    entry->pending_frame.has_wheel     = true;
+    entry->pending_frame.wheel_degrees = wl_fixed_to_double(degrees);
+    entry->pending_frame.wheel_clicks  = clicks;
+}
+
+static void host_tablet_tool_button(void *data, struct zwp_tablet_tool_v2 *proxy, uint32_t serial, uint32_t button, uint32_t state) {
+    (void)proxy;
+    (void)serial;
+
+    Host_Tablet_Tool_Entry *entry       = data;
+    entry->pending_frame.has_button     = true;
+    entry->pending_frame.button_code    = button;
+    entry->pending_frame.button_pressed = (state == ZWP_TABLET_TOOL_V2_BUTTON_STATE_PRESSED);
+}
+
+static void host_tablet_tool_frame(void *data, struct zwp_tablet_tool_v2 *proxy, uint32_t time_milliseconds) {
+    (void)proxy;
+
+    Host_Tablet_Tool_Entry *entry          = data;
+    entry->pending_frame.time_milliseconds = time_milliseconds;
+
+    if (entry->host->callbacks.on_tablet_tool_frame != NULL) {
+        entry->host->callbacks.on_tablet_tool_frame(entry->host->callbacks.user_data,
+                                                      entry->current_tablet,
+                                                      entry,
+                                                      &entry->pending_frame);
+    }
+
+    if (entry->pending_frame.has_proximity_change && !entry->pending_frame.proximity_in) {
+        entry->current_tablet = NULL;
+    }
+
+    memset(&entry->pending_frame, 0, sizeof(entry->pending_frame));
+}
+
+static const struct zwp_tablet_tool_v2_listener host_tablet_tool_listener = {
+    .type              = host_tablet_tool_type,
+    .hardware_serial   = host_tablet_tool_hardware_serial,
+    .hardware_id_wacom = host_tablet_tool_hardware_id_wacom,
+    .capability        = host_tablet_tool_capability,
+    .done              = host_tablet_tool_done,
+    .removed           = host_tablet_tool_removed,
+    .proximity_in      = host_tablet_tool_proximity_in,
+    .proximity_out     = host_tablet_tool_proximity_out,
+    .down              = host_tablet_tool_down,
+    .up                = host_tablet_tool_up,
+    .motion            = host_tablet_tool_motion,
+    .pressure          = host_tablet_tool_pressure,
+    .distance          = host_tablet_tool_distance,
+    .tilt              = host_tablet_tool_tilt,
+    .rotation          = host_tablet_tool_rotation,
+    .slider            = host_tablet_tool_slider,
+    .wheel             = host_tablet_tool_wheel,
+    .button            = host_tablet_tool_button,
+    .frame             = host_tablet_tool_frame,
+};
+
+static void host_tablet_pad_ring_source(void *data, struct zwp_tablet_pad_ring_v2 *proxy, uint32_t source) {
+    (void)proxy;
+
+    Host_Tablet_Pad_Ring_Entry *ring = data;
+    ring->pending_is_finger_source   = (source == ZWP_TABLET_PAD_RING_V2_SOURCE_FINGER);
+}
+
+static void host_tablet_pad_ring_angle(void *data, struct zwp_tablet_pad_ring_v2 *proxy, wl_fixed_t degrees) {
+    (void)proxy;
+
+    Host_Tablet_Pad_Ring_Entry *ring = data;
+    ring->pending_has_angle          = true;
+    ring->pending_angle              = wl_fixed_to_double(degrees);
+}
+
+static void host_tablet_pad_ring_stop(void *data, struct zwp_tablet_pad_ring_v2 *proxy) {
+    (void)proxy;
+
+    Host_Tablet_Pad_Ring_Entry *ring = data;
+    ring->pending_is_stop            = true;
+}
+
+static void host_tablet_pad_ring_frame(void *data, struct zwp_tablet_pad_ring_v2 *proxy, uint32_t time_milliseconds) {
+    (void)proxy;
+
+    Host_Tablet_Pad_Ring_Entry *ring = data;
+
+    if (ring->pad != NULL && ring->pad->host->callbacks.on_tablet_pad_ring != NULL) {
+        ring->pad->host->callbacks.on_tablet_pad_ring(ring->pad->host->callbacks.user_data,
+                                                      ring->pad,
+                                                      time_milliseconds,
+                                                      ring->ring_index,
+                                                      ring->pending_has_angle,
+                                                      ring->pending_angle,
+                                                      ring->pending_is_stop,
+                                                      ring->pending_is_finger_source);
+    }
+
+    ring->pending_has_angle        = false;
+    ring->pending_angle            = 0.0;
+    ring->pending_is_stop          = false;
+    ring->pending_is_finger_source = false;
+}
+
+static const struct zwp_tablet_pad_ring_v2_listener host_tablet_pad_ring_listener = {
+    .source = host_tablet_pad_ring_source,
+    .angle  = host_tablet_pad_ring_angle,
+    .stop   = host_tablet_pad_ring_stop,
+    .frame  = host_tablet_pad_ring_frame,
+};
+
+static void host_tablet_pad_strip_source(void *data, struct zwp_tablet_pad_strip_v2 *proxy, uint32_t source) {
+    (void)proxy;
+
+    Host_Tablet_Pad_Strip_Entry *strip = data;
+    strip->pending_is_finger_source    = (source == ZWP_TABLET_PAD_STRIP_V2_SOURCE_FINGER);
+}
+
+static void host_tablet_pad_strip_position(void *data, struct zwp_tablet_pad_strip_v2 *proxy, uint32_t position) {
+    (void)proxy;
+
+    Host_Tablet_Pad_Strip_Entry *strip = data;
+    strip->pending_has_position        = true;
+    strip->pending_position            = position;
+}
+
+static void host_tablet_pad_strip_stop(void *data, struct zwp_tablet_pad_strip_v2 *proxy) {
+    (void)proxy;
+
+    Host_Tablet_Pad_Strip_Entry *strip = data;
+    strip->pending_is_stop             = true;
+}
+
+static void host_tablet_pad_strip_frame(void *data, struct zwp_tablet_pad_strip_v2 *proxy, uint32_t time_milliseconds) {
+    (void)proxy;
+
+    Host_Tablet_Pad_Strip_Entry *strip = data;
+
+    if (strip->pad != NULL && strip->pad->host->callbacks.on_tablet_pad_strip != NULL) {
+        strip->pad->host->callbacks.on_tablet_pad_strip(strip->pad->host->callbacks.user_data,
+                                                        strip->pad,
+                                                        time_milliseconds,
+                                                        strip->strip_index,
+                                                        strip->pending_has_position,
+                                                        strip->pending_position,
+                                                        strip->pending_is_stop,
+                                                        strip->pending_is_finger_source);
+    }
+
+    strip->pending_has_position     = false;
+    strip->pending_position         = 0;
+    strip->pending_is_stop          = false;
+    strip->pending_is_finger_source = false;
+}
+
+static const struct zwp_tablet_pad_strip_v2_listener host_tablet_pad_strip_listener = {
+    .source   = host_tablet_pad_strip_source,
+    .position = host_tablet_pad_strip_position,
+    .stop     = host_tablet_pad_strip_stop,
+    .frame    = host_tablet_pad_strip_frame,
+};
+
+static void host_tablet_pad_dial_delta(void *data, struct zwp_tablet_pad_dial_v2 *proxy, int32_t value120) {
+    (void)proxy;
+
+    Host_Tablet_Pad_Dial_Entry *dial = data;
+    dial->pending_has_delta          = true;
+    dial->pending_delta             += value120;
+}
+
+static void host_tablet_pad_dial_frame(void *data, struct zwp_tablet_pad_dial_v2 *proxy, uint32_t time_milliseconds) {
+    (void)proxy;
+
+    Host_Tablet_Pad_Dial_Entry *dial = data;
+
+    if (dial->pending_has_delta && dial->pad != NULL && dial->pad->host->callbacks.on_tablet_pad_dial != NULL) {
+        dial->pad->host->callbacks.on_tablet_pad_dial(dial->pad->host->callbacks.user_data,
+                                                      dial->pad,
+                                                      time_milliseconds,
+                                                      dial->dial_index,
+                                                      dial->pending_delta);
+    }
+
+    dial->pending_has_delta = false;
+    dial->pending_delta     = 0;
+}
+
+static const struct zwp_tablet_pad_dial_v2_listener host_tablet_pad_dial_listener = {
+    .delta = host_tablet_pad_dial_delta,
+    .frame = host_tablet_pad_dial_frame,
+};
+
+static void host_tablet_pad_group_buttons(void *data, struct zwp_tablet_pad_group_v2 *proxy, struct wl_array *buttons) {
+    (void)proxy;
+
+    Host_Tablet_Pad_Group_Entry *group = data;
+
+    if (group->group_index >= NESTED_MAXIMUM_TABLET_PAD_GROUPS || buttons == NULL) return;
+
+    Nested_Tablet_Pad_Group_Info *group_info = &group->pad->info.groups[group->group_index];
+    group_info->button_count                 = 0;
+
+    uint32_t *button_pointer = NULL;
+    wl_array_for_each(button_pointer, buttons) {
+        if (group_info->button_count < NESTED_MAXIMUM_TABLET_PAD_BUTTONS) {
+            group_info->buttons[group_info->button_count++] = *button_pointer;
+        }
+    }
+}
+
+static void host_tablet_pad_group_ring(void *data, struct zwp_tablet_pad_group_v2 *proxy, struct zwp_tablet_pad_ring_v2 *ring_proxy) {
+    (void)proxy;
+
+    Host_Tablet_Pad_Group_Entry *group = data;
+    Host_Tablet_Pad_Ring_Entry *ring   = calloc(1, sizeof(Host_Tablet_Pad_Ring_Entry));
+
+    if (ring == NULL) {
+        zwp_tablet_pad_ring_v2_destroy(ring_proxy);
+        return;
+    }
+
+    ring->pad        = group->pad;
+    ring->proxy      = ring_proxy;
+    ring->ring_index = group->pad->info.ring_count++;
+
+    if (group->group_index < NESTED_MAXIMUM_TABLET_PAD_GROUPS) {
+        Nested_Tablet_Pad_Group_Info *group_info = &group->pad->info.groups[group->group_index];
+
+        if (group_info->ring_count < NESTED_MAXIMUM_TABLET_PAD_CONTROLS) {
+            group_info->rings[group_info->ring_count++] = ring->ring_index;
+        }
+    }
+
+    wl_list_insert(&group->rings, &ring->link);
+    zwp_tablet_pad_ring_v2_add_listener(ring_proxy, &host_tablet_pad_ring_listener, ring);
+}
+
+static void host_tablet_pad_group_strip(void *data, struct zwp_tablet_pad_group_v2 *proxy, struct zwp_tablet_pad_strip_v2 *strip_proxy) {
+    (void)proxy;
+
+    Host_Tablet_Pad_Group_Entry *group = data;
+    Host_Tablet_Pad_Strip_Entry *strip = calloc(1, sizeof(Host_Tablet_Pad_Strip_Entry));
+
+    if (strip == NULL) {
+        zwp_tablet_pad_strip_v2_destroy(strip_proxy);
+        return;
+    }
+
+    strip->pad         = group->pad;
+    strip->proxy       = strip_proxy;
+    strip->strip_index = group->pad->info.strip_count++;
+
+    if (group->group_index < NESTED_MAXIMUM_TABLET_PAD_GROUPS) {
+        Nested_Tablet_Pad_Group_Info *group_info = &group->pad->info.groups[group->group_index];
+
+        if (group_info->strip_count < NESTED_MAXIMUM_TABLET_PAD_CONTROLS) {
+            group_info->strips[group_info->strip_count++] = strip->strip_index;
+        }
+    }
+
+    wl_list_insert(&group->strips, &strip->link);
+    zwp_tablet_pad_strip_v2_add_listener(strip_proxy, &host_tablet_pad_strip_listener, strip);
+}
+
+static void host_tablet_pad_group_modes(void *data, struct zwp_tablet_pad_group_v2 *proxy, uint32_t modes) {
+    (void)proxy;
+
+    Host_Tablet_Pad_Group_Entry *group = data;
+
+    if (group->group_index < NESTED_MAXIMUM_TABLET_PAD_GROUPS) {
+        group->pad->info.groups[group->group_index].mode_count = (modes > 0U) ? modes : 1U;
+    }
+}
+
+static void host_tablet_pad_group_done(void *data, struct zwp_tablet_pad_group_v2 *proxy) {
+    (void)data;
+    (void)proxy;
+}
+
+static void host_tablet_pad_group_mode_switch(void *data, struct zwp_tablet_pad_group_v2 *proxy, uint32_t time_milliseconds, uint32_t serial, uint32_t mode) {
+    (void)proxy;
+    (void)serial;
+
+    Host_Tablet_Pad_Group_Entry *group = data;
+
+    if (group->pad != NULL && group->pad->host->callbacks.on_tablet_pad_mode_switch != NULL) {
+        group->pad->host->callbacks.on_tablet_pad_mode_switch(group->pad->host->callbacks.user_data,
+                                                              group->pad,
+                                                              time_milliseconds,
+                                                              group->group_index,
+                                                              mode);
+    }
+}
+
+static void host_tablet_pad_group_dial(void *data, struct zwp_tablet_pad_group_v2 *proxy, struct zwp_tablet_pad_dial_v2 *dial_proxy) {
+    (void)proxy;
+
+    Host_Tablet_Pad_Group_Entry *group = data;
+    Host_Tablet_Pad_Dial_Entry *dial   = calloc(1, sizeof(Host_Tablet_Pad_Dial_Entry));
+
+    if (dial == NULL) {
+        zwp_tablet_pad_dial_v2_destroy(dial_proxy);
+        return;
+    }
+
+    dial->pad        = group->pad;
+    dial->proxy      = dial_proxy;
+    dial->dial_index = group->pad->info.dial_count++;
+
+    if (group->group_index < NESTED_MAXIMUM_TABLET_PAD_GROUPS) {
+        Nested_Tablet_Pad_Group_Info *group_info = &group->pad->info.groups[group->group_index];
+
+        if (group_info->dial_count < NESTED_MAXIMUM_TABLET_PAD_CONTROLS) {
+            group_info->dials[group_info->dial_count++] = dial->dial_index;
+        }
+    }
+
+    wl_list_insert(&group->dials, &dial->link);
+    zwp_tablet_pad_dial_v2_add_listener(dial_proxy, &host_tablet_pad_dial_listener, dial);
+}
+
+static const struct zwp_tablet_pad_group_v2_listener host_tablet_pad_group_listener = {
+    .buttons     = host_tablet_pad_group_buttons,
+    .ring        = host_tablet_pad_group_ring,
+    .strip       = host_tablet_pad_group_strip,
+    .modes       = host_tablet_pad_group_modes,
+    .done        = host_tablet_pad_group_done,
+    .mode_switch = host_tablet_pad_group_mode_switch,
+    .dial        = host_tablet_pad_group_dial,
+};
+
+static void host_tablet_pad_group(void *data, struct zwp_tablet_pad_v2 *proxy, struct zwp_tablet_pad_group_v2 *group_proxy) {
+    (void)proxy;
+
+    Host_Tablet_Pad_Entry *pad         = data;
+    Host_Tablet_Pad_Group_Entry *group = calloc(1, sizeof(Host_Tablet_Pad_Group_Entry));
+
+    if (group == NULL) {
+        zwp_tablet_pad_group_v2_destroy(group_proxy);
+        return;
+    }
+
+    group->pad         = pad;
+    group->proxy       = group_proxy;
+    group->group_index = (uint32_t)pad->info.group_count;
+    wl_list_init(&group->rings);
+    wl_list_init(&group->strips);
+    wl_list_init(&group->dials);
+
+    if (pad->info.group_count < NESTED_MAXIMUM_TABLET_PAD_GROUPS) {
+        pad->info.groups[pad->info.group_count].mode_count = 1U;
+        pad->info.group_count += 1;
+    }
+
+    wl_list_insert(&pad->groups, &group->link);
+    zwp_tablet_pad_group_v2_add_listener(group_proxy, &host_tablet_pad_group_listener, group);
+}
+
+static void host_tablet_pad_path(void *data, struct zwp_tablet_pad_v2 *proxy, const char *path) {
+    (void)proxy;
+
+    Host_Tablet_Pad_Entry *pad = data;
+
+    if (path != NULL) {
+        snprintf(pad->info.path, sizeof(pad->info.path), "%s", path);
+    }
+}
+
+static void host_tablet_pad_buttons(void *data, struct zwp_tablet_pad_v2 *proxy, uint32_t buttons) {
+    (void)proxy;
+
+    Host_Tablet_Pad_Entry *pad = data;
+    pad->info.button_count     = buttons;
+}
+
+static void host_tablet_pad_done(void *data, struct zwp_tablet_pad_v2 *proxy) {
+    (void)proxy;
+
+    Host_Tablet_Pad_Entry *pad = data;
+
+    if (pad->host->callbacks.on_tablet_pad_added != NULL) {
+        pad->host->callbacks.on_tablet_pad_added(pad->host->callbacks.user_data, pad, &pad->info);
+    }
+}
+
+static void host_tablet_pad_button(void *data, struct zwp_tablet_pad_v2 *proxy, uint32_t time_milliseconds, uint32_t button_index, uint32_t state) {
+    (void)proxy;
+
+    Host_Tablet_Pad_Entry *pad = data;
+
+    if (pad->host->callbacks.on_tablet_pad_button != NULL) {
+        pad->host->callbacks.on_tablet_pad_button(pad->host->callbacks.user_data,
+                                                  pad,
+                                                  time_milliseconds,
+                                                  button_index,
+                                                  state == ZWP_TABLET_PAD_V2_BUTTON_STATE_PRESSED);
+    }
+}
+
+static void host_tablet_pad_enter(void *data, struct zwp_tablet_pad_v2 *proxy, uint32_t serial, struct zwp_tablet_v2 *tablet_proxy, struct wl_surface *surface) {
+    (void)data;
+    (void)proxy;
+    (void)serial;
+    (void)tablet_proxy;
+    (void)surface;
+}
+
+static void host_tablet_pad_leave(void *data, struct zwp_tablet_pad_v2 *proxy, uint32_t serial, struct wl_surface *surface) {
+    (void)data;
+    (void)proxy;
+    (void)serial;
+    (void)surface;
+}
+
+static void host_tablet_pad_removed(void *data, struct zwp_tablet_pad_v2 *proxy) {
+    (void)proxy;
+
+    Host_Tablet_Pad_Entry *pad = data;
+
+    if (pad->host->callbacks.on_tablet_pad_removed != NULL) {
+        pad->host->callbacks.on_tablet_pad_removed(pad->host->callbacks.user_data, pad);
+    }
+
+    host_tablet_pad_entry_destroy(pad);
+}
+
+static const struct zwp_tablet_pad_v2_listener host_tablet_pad_listener = {
+    .group   = host_tablet_pad_group,
+    .path    = host_tablet_pad_path,
+    .buttons = host_tablet_pad_buttons,
+    .done    = host_tablet_pad_done,
+    .button  = host_tablet_pad_button,
+    .enter   = host_tablet_pad_enter,
+    .leave   = host_tablet_pad_leave,
+    .removed = host_tablet_pad_removed,
+};
+
+static void host_tablet_seat_tablet_added(void *data, struct zwp_tablet_seat_v2 *tablet_seat, struct zwp_tablet_v2 *tablet_proxy) {
+    (void)tablet_seat;
+
+    Nested_Wayland_Host *host = data;
+    Host_Tablet_Entry *entry  = calloc(1, sizeof(Host_Tablet_Entry));
+
+    if (entry == NULL) {
+        zwp_tablet_v2_destroy(tablet_proxy);
+        return;
+    }
+
+    entry->host  = host;
+    entry->proxy = tablet_proxy;
+    wl_list_insert(&host->host_tablets, &entry->link);
+    zwp_tablet_v2_add_listener(tablet_proxy, &host_tablet_listener, entry);
+}
+
+static void host_tablet_seat_tool_added(void *data, struct zwp_tablet_seat_v2 *tablet_seat, struct zwp_tablet_tool_v2 *tool_proxy) {
+    (void)tablet_seat;
+
+    Nested_Wayland_Host *host      = data;
+    Host_Tablet_Tool_Entry *entry  = calloc(1, sizeof(Host_Tablet_Tool_Entry));
+
+    if (entry == NULL) {
+        zwp_tablet_tool_v2_destroy(tool_proxy);
+        return;
+    }
+
+    entry->host  = host;
+    entry->proxy = tool_proxy;
+    wl_list_insert(&host->host_tablet_tools, &entry->link);
+    zwp_tablet_tool_v2_add_listener(tool_proxy, &host_tablet_tool_listener, entry);
+}
+
+static void host_tablet_seat_pad_added(void *data, struct zwp_tablet_seat_v2 *tablet_seat, struct zwp_tablet_pad_v2 *pad_proxy) {
+    (void)tablet_seat;
+
+    Nested_Wayland_Host *host     = data;
+    Host_Tablet_Pad_Entry *entry  = calloc(1, sizeof(Host_Tablet_Pad_Entry));
+
+    if (entry == NULL) {
+        zwp_tablet_pad_v2_destroy(pad_proxy);
+        return;
+    }
+
+    entry->host  = host;
+    entry->proxy = pad_proxy;
+    wl_list_init(&entry->groups);
+    wl_list_insert(&host->host_tablet_pads, &entry->link);
+    zwp_tablet_pad_v2_add_listener(pad_proxy, &host_tablet_pad_listener, entry);
+}
+
+static const struct zwp_tablet_seat_v2_listener host_tablet_seat_listener = {
+    .tablet_added = host_tablet_seat_tablet_added,
+    .tool_added   = host_tablet_seat_tool_added,
+    .pad_added    = host_tablet_seat_pad_added,
+};
+
+static void host_ensure_tablet_seat(Nested_Wayland_Host *host) {
+    if (host == NULL || host->tablet_seat != NULL) return;
+    if (host->tablet_manager == NULL || host->seat == NULL) return;
+
+    host->tablet_seat = zwp_tablet_manager_v2_get_tablet_seat(host->tablet_manager, host->seat);
+
+    if (host->tablet_seat != NULL) {
+        zwp_tablet_seat_v2_add_listener(host->tablet_seat, &host_tablet_seat_listener, host);
+    }
+}
+
 static void host_registry_global(void *data, struct wl_registry *registry, uint32_t name, const char *interface, uint32_t version) {
     Nested_Wayland_Host *host = data;
 
@@ -310,6 +1275,11 @@ static void host_registry_global(void *data, struct wl_registry *registry, uint3
         uint32_t bind_version = (version < 5U) ? version : 5U;
         host->seat            = wl_registry_bind(registry, name, &wl_seat_interface, bind_version);
         wl_seat_add_listener(host->seat, &host_seat_listener, host);
+        host_ensure_tablet_seat(host);
+    } else if (strcmp(interface, zwp_tablet_manager_v2_interface.name) == 0 && host->tablet_manager == NULL) {
+        uint32_t bind_version = (version < 2U) ? version : 2U;
+        host->tablet_manager  = wl_registry_bind(registry, name, &zwp_tablet_manager_v2_interface, bind_version);
+        host_ensure_tablet_seat(host);
     }
 }
 
@@ -516,6 +1486,9 @@ Nested_Wayland_Host *nested_wayland_host_create(const char *window_title, int wi
     host->egl_context = EGL_NO_CONTEXT;
     host->egl_surface = EGL_NO_SURFACE;
     host->callbacks   = callbacks;
+    wl_list_init(&host->host_tablets);
+    wl_list_init(&host->host_tablet_tools);
+    wl_list_init(&host->host_tablet_pads);
 
     host->display = wl_display_connect(NULL);
 
@@ -583,6 +1556,27 @@ void nested_wayland_host_destroy(Nested_Wayland_Host *host) {
     if (host->xdg_toplevel != NULL) xdg_toplevel_destroy(host->xdg_toplevel);
     if (host->xdg_surface != NULL) xdg_surface_destroy(host->xdg_surface);
     if (host->surface != NULL) wl_surface_destroy(host->surface);
+
+    Host_Tablet_Pad_Entry *pad_entry           = NULL;
+    Host_Tablet_Pad_Entry *temporary_pad_entry = NULL;
+    wl_list_for_each_safe(pad_entry, temporary_pad_entry, &host->host_tablet_pads, link) {
+        host_tablet_pad_entry_destroy(pad_entry);
+    }
+
+    Host_Tablet_Tool_Entry *tool_entry           = NULL;
+    Host_Tablet_Tool_Entry *temporary_tool_entry = NULL;
+    wl_list_for_each_safe(tool_entry, temporary_tool_entry, &host->host_tablet_tools, link) {
+        host_tablet_tool_entry_destroy(tool_entry);
+    }
+
+    Host_Tablet_Entry *tablet_entry           = NULL;
+    Host_Tablet_Entry *temporary_tablet_entry = NULL;
+    wl_list_for_each_safe(tablet_entry, temporary_tablet_entry, &host->host_tablets, link) {
+        host_tablet_entry_destroy(tablet_entry);
+    }
+
+    if (host->tablet_seat != NULL) zwp_tablet_seat_v2_destroy(host->tablet_seat);
+    if (host->tablet_manager != NULL) zwp_tablet_manager_v2_destroy(host->tablet_manager);
     if (host->keyboard != NULL) wl_keyboard_destroy(host->keyboard);
     if (host->pointer != NULL) wl_pointer_destroy(host->pointer);
     if (host->seat != NULL) wl_seat_destroy(host->seat);
