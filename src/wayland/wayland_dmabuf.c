@@ -60,10 +60,28 @@ static void wayland_dmabuf_params_destroy_request(struct wl_client *client, stru
     wl_resource_destroy(resource);
 }
 
+static bool wayland_dmabuf_is_format_modifier_supported(u32 format, u64 modifier) {
+    for (int i = 0; i < wayland_state->dmabuf_formats.count; i++) {
+        Dmabuf_Format_Modifier entry = wayland_state->dmabuf_formats.data[i];
+
+        if (entry.format == format && entry.modifier == modifier) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 static void wayland_dmabuf_params_add_request(struct wl_client *client, struct wl_resource *resource, int32_t file_descriptor, uint32_t plane_index, uint32_t offset, uint32_t stride, uint32_t modifier_high, uint32_t modifier_low) {
     UNUSED(client);
 
     Wayland_Dmabuf_Params *parameters = wl_resource_get_user_data(resource);
+
+    if (parameters->used) {
+        close(file_descriptor);
+        wl_resource_post_error(resource, ZWP_LINUX_BUFFER_PARAMS_V1_ERROR_ALREADY_USED, "params already used");
+        return;
+    }
 
     if (plane_index >= MAXIMUM_DMABUF_PLANES) {
         close(file_descriptor);
@@ -84,23 +102,81 @@ static void wayland_dmabuf_params_add_request(struct wl_client *client, struct w
     parameters->has_plane[plane_index]        = true;
 }
 
-static Wayland_Dmabuf_Buffer *wayland_dmabuf_build_buffer_from_params(struct wl_client *client, Wayland_Dmabuf_Params *parameters, int32_t width, int32_t height, uint32_t format, uint32_t flags, uint32_t buffer_id) {
-    int plane_count = 0;
+static bool wayland_dmabuf_validate_params(struct wl_resource *resource, Wayland_Dmabuf_Params *parameters, int32_t width, int32_t height, uint32_t format, int *output_plane_count) {
+    uint32_t version = wl_resource_get_version(resource);
+    int plane_count  = 0;
 
     for (int i = 0; i < MAXIMUM_DMABUF_PLANES; i++) {
         if (parameters->has_plane[i]) {
             if (i != plane_count) {
-                return NULL;
+                wl_resource_post_error(resource, ZWP_LINUX_BUFFER_PARAMS_V1_ERROR_INCOMPLETE, "missing dmabuf plane before index %d", i);
+                return false;
             }
 
             plane_count += 1;
         }
     }
 
-    if (plane_count <= 0 || width <= 0 || height <= 0) {
-        return NULL;
+    if (plane_count <= 0) {
+        wl_resource_post_error(resource, ZWP_LINUX_BUFFER_PARAMS_V1_ERROR_INCOMPLETE, "no dmabuf planes added");
+        return false;
     }
 
+    if (width <= 0 || height <= 0) {
+        wl_resource_post_error(resource, ZWP_LINUX_BUFFER_PARAMS_V1_ERROR_INVALID_DIMENSIONS, "invalid dmabuf dimensions %dx%d", width, height);
+        return false;
+    }
+
+    u64 primary_modifier = parameters->modifiers[0];
+
+    if (version >= 5) {
+        for (int i = 1; i < plane_count; i++) {
+            if (parameters->modifiers[i] != primary_modifier) {
+                wl_resource_post_error(resource, ZWP_LINUX_BUFFER_PARAMS_V1_ERROR_INVALID_FORMAT, "dmabuf planes must share the same modifier");
+                return false;
+            }
+        }
+    }
+
+    if (version >= 4 && !wayland_dmabuf_is_format_modifier_supported(format, primary_modifier)) {
+        wl_resource_post_error(resource, ZWP_LINUX_BUFFER_PARAMS_V1_ERROR_INVALID_FORMAT, "unsupported dmabuf format and modifier");
+        return false;
+    }
+
+    for (int i = 0; i < plane_count; i++) {
+        if (parameters->strides[i] == 0) {
+            wl_resource_post_error(resource, ZWP_LINUX_BUFFER_PARAMS_V1_ERROR_OUT_OF_BOUNDS, "dmabuf plane %d has zero stride", i);
+            return false;
+        }
+
+        off_t file_size = lseek(parameters->file_descriptors[i], 0, SEEK_END);
+
+        if (file_size >= 0) {
+            u64 file_size_bytes = (u64)file_size;
+            u64 offset          = (u64)parameters->offsets[i];
+            u64 stride          = (u64)parameters->strides[i];
+
+            if (offset + stride > file_size_bytes) {
+                wl_resource_post_error(resource, ZWP_LINUX_BUFFER_PARAMS_V1_ERROR_OUT_OF_BOUNDS, "dmabuf plane %d exceeds buffer bounds", i);
+                return false;
+            }
+
+            if (i == 0 && (primary_modifier == DRM_FORMAT_MOD_LINEAR || primary_modifier == DRM_FORMAT_MOD_INVALID)) {
+                u64 plane_bytes = stride * (u64)height;
+
+                if (offset > UINT64_MAX - plane_bytes || offset + plane_bytes > file_size_bytes) {
+                    wl_resource_post_error(resource, ZWP_LINUX_BUFFER_PARAMS_V1_ERROR_OUT_OF_BOUNDS, "dmabuf plane 0 exceeds buffer bounds");
+                    return false;
+                }
+            }
+        }
+    }
+
+    *output_plane_count = plane_count;
+    return true;
+}
+
+static Wayland_Dmabuf_Buffer *wayland_dmabuf_build_buffer_from_params(struct wl_client *client, Wayland_Dmabuf_Params *parameters, int plane_count, int32_t width, int32_t height, uint32_t format, uint32_t flags, uint32_t buffer_id) {
     Wayland_Dmabuf_Buffer *buffer = memory_allocate(default_allocator, sizeof(Wayland_Dmabuf_Buffer));
 
     buffer->width       = width;
@@ -150,7 +226,18 @@ static void wayland_dmabuf_params_create_request(struct wl_client *client, struc
 
     parameters->used = true;
 
-    Wayland_Dmabuf_Buffer *buffer = wayland_dmabuf_build_buffer_from_params(client, parameters, width, height, format, flags, 0);
+    int plane_count = 0;
+
+    if (!wayland_dmabuf_validate_params(resource, parameters, width, height, format, &plane_count)) {
+        return;
+    }
+
+    if ((flags & ZWP_LINUX_BUFFER_PARAMS_V1_FLAGS_INTERLACED) != 0) {
+        zwp_linux_buffer_params_v1_send_failed(resource);
+        return;
+    }
+
+    Wayland_Dmabuf_Buffer *buffer = wayland_dmabuf_build_buffer_from_params(client, parameters, plane_count, width, height, format, flags, 0);
 
     if (buffer == NULL) {
         zwp_linux_buffer_params_v1_send_failed(resource);
@@ -170,7 +257,18 @@ static void wayland_dmabuf_params_create_immed_request(struct wl_client *client,
 
     parameters->used = true;
 
-    Wayland_Dmabuf_Buffer *buffer = wayland_dmabuf_build_buffer_from_params(client, parameters, width, height, format, flags, buffer_id);
+    int plane_count = 0;
+
+    if (!wayland_dmabuf_validate_params(resource, parameters, width, height, format, &plane_count)) {
+        return;
+    }
+
+    if ((flags & ZWP_LINUX_BUFFER_PARAMS_V1_FLAGS_INTERLACED) != 0) {
+        wl_resource_post_error(resource, ZWP_LINUX_BUFFER_PARAMS_V1_ERROR_INVALID_WL_BUFFER, "interlaced dmabuf buffers are not supported");
+        return;
+    }
+
+    Wayland_Dmabuf_Buffer *buffer = wayland_dmabuf_build_buffer_from_params(client, parameters, plane_count, width, height, format, flags, buffer_id);
 
     if (buffer == NULL) {
         wl_resource_post_error(resource, ZWP_LINUX_BUFFER_PARAMS_V1_ERROR_INVALID_WL_BUFFER, "failed to create dmabuf wl_buffer");
@@ -290,7 +388,7 @@ static const struct zwp_linux_dmabuf_v1_interface wayland_dmabuf_implementation 
 static void wayland_dmabuf_bind(struct wl_client *client, void *data, uint32_t version, uint32_t id) {
     UNUSED(data);
 
-    uint32_t bound_version = MIN(version, 4U);
+    uint32_t bound_version = MIN(version, 5U);
     struct wl_resource *resource = wl_resource_create(client, &zwp_linux_dmabuf_v1_interface, bound_version, id);
 
     if (resource == NULL) {
@@ -307,7 +405,18 @@ static void wayland_dmabuf_bind(struct wl_client *client, void *data, uint32_t v
             if (bound_version == 3) {
                 zwp_linux_dmabuf_v1_send_modifier(resource, entry.format, (uint32_t)(entry.modifier >> 32), (uint32_t)(entry.modifier & 0xFFFFFFFFULL));
             } else {
-                zwp_linux_dmabuf_v1_send_format(resource, entry.format);
+                bool already_sent = false;
+
+                for (int previous_index = 0; previous_index < i; previous_index++) {
+                    if (wayland_state->dmabuf_formats.data[previous_index].format == entry.format) {
+                        already_sent = true;
+                        break;
+                    }
+                }
+
+                if (!already_sent) {
+                    zwp_linux_dmabuf_v1_send_format(resource, entry.format);
+                }
             }
         }
     }
@@ -358,6 +467,28 @@ bool wayland_dmabuf_initialize(void) {
             .format   = DRM_FORMAT_XRGB8888,
             .modifier = DRM_FORMAT_MOD_INVALID,
         });
+    } else {
+        int write_index = 0;
+
+        for (int i = 0; i < wayland_state->dmabuf_formats.count; i++) {
+            Dmabuf_Format_Modifier candidate = wayland_state->dmabuf_formats.data[i];
+            bool duplicate = false;
+
+            for (int existing_index = 0; existing_index < write_index; existing_index++) {
+                Dmabuf_Format_Modifier existing = wayland_state->dmabuf_formats.data[existing_index];
+
+                if (existing.format == candidate.format && existing.modifier == candidate.modifier) {
+                    duplicate = true;
+                    break;
+                }
+            }
+
+            if (!duplicate) {
+                wayland_state->dmabuf_formats.data[write_index++] = candidate;
+            }
+        }
+
+        wayland_state->dmabuf_formats.count = write_index;
     }
 
     wayland_state->dmabuf_main_device_id = wayland_dmabuf_resolve_main_device_id();
@@ -385,7 +516,7 @@ bool wayland_dmabuf_initialize(void) {
         }
     }
 
-    wayland_state->dmabuf_global = wl_global_create(wayland_state->display, &zwp_linux_dmabuf_v1_interface, 4, NULL, wayland_dmabuf_bind);
+    wayland_state->dmabuf_global = wl_global_create(wayland_state->display, &zwp_linux_dmabuf_v1_interface, 5, NULL, wayland_dmabuf_bind);
     wayland_state->dmabuf_initialized = (wayland_state->dmabuf_global != NULL);
 
     return wayland_state->dmabuf_initialized;

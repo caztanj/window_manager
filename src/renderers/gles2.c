@@ -260,11 +260,33 @@ static void gles2_populate_texture_program(Gles2_Texture_Program *program, GLuin
     program->uniform_tint          = glGetUniformLocation(program_id, "u_tint");
 }
 
-static bool gles2_is_supported_compositor_format(u32 format) {
-    return format == DRM_FORMAT_ARGB8888 ||
-           format == DRM_FORMAT_XRGB8888 ||
-           format == DRM_FORMAT_ABGR8888 ||
-           format == DRM_FORMAT_XBGR8888;
+static bool gles2_is_supported_compositor_format(u32 format, bool allow_external_yuv) {
+    if (format == DRM_FORMAT_ARGB8888 ||
+        format == DRM_FORMAT_XRGB8888 ||
+        format == DRM_FORMAT_ABGR8888 ||
+        format == DRM_FORMAT_XBGR8888 ||
+        format == DRM_FORMAT_ARGB2101010 ||
+        format == DRM_FORMAT_XRGB2101010 ||
+        format == DRM_FORMAT_ABGR2101010 ||
+        format == DRM_FORMAT_XBGR2101010 ||
+        format == DRM_FORMAT_RGB565 ||
+        format == DRM_FORMAT_BGR565) {
+        return true;
+    }
+
+    return allow_external_yuv && drm_format_is_yuv(format);
+}
+
+static bool gles2_has_cached_dmabuf_format_modifier(const Array_Dmabuf_Format_Modifier *formats, u32 format, u64 modifier) {
+    for (int i = 0; i < formats->count; i++) {
+        Dmabuf_Format_Modifier entry = formats->data[i];
+
+        if (entry.format == format && entry.modifier == modifier) {
+            return true;
+        }
+    }
+
+    return false;
 }
 
 static void gles2_cache_dmabuf_formats(Gles2_Renderer_State *state) {
@@ -285,8 +307,9 @@ static void gles2_cache_dmabuf_formats(Gles2_Renderer_State *state) {
     for (int i = 0; i < format_count; i++) {
         u32 format = (u32)formats[i];
 
-        if (!gles2_is_supported_compositor_format(format)) continue;
+        if (!gles2_is_supported_compositor_format(format, state->has_external_oes_shader)) continue;
 
+        bool is_yuv = drm_format_is_yuv(format);
         bool added_any = false;
 
         if (state->query_dmabuf_modifiers != NULL) {
@@ -298,22 +321,27 @@ static void gles2_cache_dmabuf_formats(Gles2_Renderer_State *state) {
 
                 if (state->query_dmabuf_modifiers(state->egl_display, (EGLint)format, modifier_count, modifiers, external_only, &modifier_count)) {
                     for (int modifier_index = 0; modifier_index < modifier_count; modifier_index++) {
-                        array_dmabuf_format_modifier_add(&state->cached_dmabuf_formats, (Dmabuf_Format_Modifier) {
-                            .format        = format,
-                            .modifier      = (u64)modifiers[modifier_index],
-                            .external_only = (external_only[modifier_index] == EGL_TRUE),
-                        });
+                        u64 modifier = (u64)modifiers[modifier_index];
+
+                        if (!gles2_has_cached_dmabuf_format_modifier(&state->cached_dmabuf_formats, format, modifier)) {
+                            array_dmabuf_format_modifier_add(&state->cached_dmabuf_formats, (Dmabuf_Format_Modifier) {
+                                .format        = format,
+                                .modifier      = modifier,
+                                .external_only = is_yuv || (external_only[modifier_index] == EGL_TRUE),
+                            });
+                        }
+
                         added_any = true;
                     }
                 }
             }
         }
 
-        if (!added_any) {
+        if (!added_any && !gles2_has_cached_dmabuf_format_modifier(&state->cached_dmabuf_formats, format, DRM_FORMAT_MOD_INVALID)) {
             array_dmabuf_format_modifier_add(&state->cached_dmabuf_formats, (Dmabuf_Format_Modifier) {
                 .format        = format,
                 .modifier      = DRM_FORMAT_MOD_INVALID,
-                .external_only = false,
+                .external_only = is_yuv,
             });
         }
     }
@@ -601,7 +629,7 @@ static bool gles2_import_dmabuf_texture(Renderer_Texture *texture, const Wayland
         return false;
     }
 
-    bool use_external = state->has_external_oes_shader && gles2_format_is_external_only(state, buffer->format, buffer->modifiers[0]);
+    bool use_external = state->has_external_oes_shader && (drm_format_is_yuv(buffer->format) || gles2_format_is_external_only(state, buffer->format, buffer->modifiers[0]));
     GLenum target     = use_external ? GL_TEXTURE_EXTERNAL_OES : GL_TEXTURE_2D;
 
     GLuint texture_id = 0;
@@ -630,7 +658,7 @@ static bool gles2_import_dmabuf_texture(Renderer_Texture *texture, const Wayland
 
     glBindTexture(target, 0);
 
-    bool force_opaque = (buffer->format == DRM_FORMAT_XRGB8888 || buffer->format == DRM_FORMAT_XBGR8888);
+    bool force_opaque = drm_format_is_opaque(buffer->format);
 
     *texture = (Renderer_Texture) {
         .texture_id    = texture_id,

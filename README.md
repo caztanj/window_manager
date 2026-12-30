@@ -100,7 +100,7 @@ Protocols advertised by the compositor:
 | Core (`wayland`) | `wl_output` | 4 | Output geometry, live mode updates, scale (v2+), name and description (v4+), and `done` (v2+) |
 | `xdg-shell` | `xdg_wm_base` | 6 | `xdg_surface`, `xdg_toplevel`, `xdg_popup`, `xdg_positioner` (`wm_capabilities`, `configure_bounds`, `suspended`, `set_parent`, maximized/fullscreen/resizing states, constraint-adjusted popups, `reposition`, reactive popups, popup grabs, `ping`/`pong`; `show_window_menu` and `set_minimized` are unadvertised) |
 | `xdg-decoration-unstable-v1` | `zxdg_decoration_manager_v1` | 1 | Always configures server-side decorations (`server_side`) |
-| `linux-dmabuf-v1` | `zwp_linux_dmabuf_v1` | 4 | DMA-BUF import, `create`/`create_immed`, legacy format/modifier events (v1–v3), format table/tranche feedback (v4) |
+| `linux-dmabuf-v1` | `zwp_linux_dmabuf_v1` | 5 | DMA-BUF import, `create`/`create_immed`, deduplicated legacy format/modifier events (v1–v3), format table/tranche feedback (v4+), full v5 validation (uniform modifiers across planes, format/dimension/plane/bounds checks, `INTERLACED` rejection), expanded RGB/10-bit/YUV formats |
 | `presentation-time` | `wp_presentation` | 1 | `CLOCK_MONOTONIC` presentation clock, `wp_presentation_feedback` (`sync_output`, `presented`, `discarded`, DRM page-flip timestamps/sequence/flags) |
 | `viewporter` | `wp_viewporter` | 1 | Surface cropping (`set_source`) and scaling (`set_destination`) with `buffer_scale`/`buffer_transform` ordering and full error validation |
 
