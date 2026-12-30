@@ -261,6 +261,8 @@ int main(int argc, char *argv[]) {
         fprintf(stderr, "Warning: failed to initialize zwp_linux_dmabuf_v1\n");
     }
 
+    wayland_drm_lease_initialize();
+
     fprintf(stderr, "window_manager %s running on %s (%s backend, WAYLAND_DISPLAY=%s, terminal=%s)\n",
             WINDOW_MANAGER_VERSION, platform_get_operating_system_name(), selected_backend->name,
             wayland_state->socket_name, settings.terminal_command);

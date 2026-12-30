@@ -12,6 +12,7 @@
 #include "viewporter-server-protocol.h"
 #include "tablet-v2-server-protocol.h"
 #include "xdg-activation-v1-server-protocol.h"
+#include "drm-lease-v1-server-protocol.h"
 
 #define MAXIMUM_DMABUF_PLANES 4
 #define MAXIMUM_PENDING_XDG_CONFIGURES 64
@@ -26,6 +27,7 @@
 #define MAXIMUM_TABLET_PAD_CONTROLS 16
 #define MAXIMUM_ACTIVATION_TOKENS 64
 #define ACTIVATION_TOKEN_STRING_LENGTH 33
+#define MAXIMUM_DRM_LEASE_CONNECTORS 16
 
 typedef struct wayland_input_serial_entry {
     u32 serial;
@@ -621,6 +623,49 @@ typedef struct wayland_activation_token {
     u64 created_timestamp_nanoseconds;
 } Wayland_Activation_Token;
 
+typedef struct wayland_drm_lease_device_client {
+    struct wl_list link;
+    struct wl_resource *resource;
+    bool released;
+} Wayland_Drm_Lease_Device_Client;
+
+struct wayland_drm_lease_connector {
+    struct wl_list link;
+    struct wl_list resources;
+    u32 connector_identifier;
+    char name[64];
+    char description[256];
+    Wayland_Drm_Lease *active_lease;
+    bool removed;
+};
+
+typedef struct wayland_drm_lease_connector_resource {
+    struct wl_list link;
+    struct wl_resource *resource;
+    Wayland_Drm_Lease_Connector *connector;
+    Wayland_Drm_Lease_Device_Client *device_client;
+    bool withdrawn;
+} Wayland_Drm_Lease_Connector_Resource;
+
+typedef struct wayland_drm_lease_request {
+    struct wl_list link;
+    struct wl_resource *resource;
+    Wayland_Drm_Lease_Device_Client *device_client;
+    Wayland_Drm_Lease_Connector_Resource *connector_resources[MAXIMUM_DRM_LEASE_CONNECTORS];
+    Wayland_Drm_Lease_Connector *connectors[MAXIMUM_DRM_LEASE_CONNECTORS];
+    int connector_count;
+    bool has_invalid_connector;
+} Wayland_Drm_Lease_Request;
+
+struct wayland_drm_lease {
+    struct wl_list link;
+    struct wl_resource *resource;
+    u32 lessee_identifier;
+    Wayland_Drm_Lease_Connector *connectors[MAXIMUM_DRM_LEASE_CONNECTORS];
+    int connector_count;
+    bool active;
+};
+
 typedef struct wayland_data_source {
     struct wl_list link;
     struct wl_resource *resource;
@@ -664,6 +709,7 @@ struct wayland_state {
     struct wl_global *viewporter_global;
     struct wl_global *tablet_manager_global;
     struct wl_global *xdg_activation_global;
+    struct wl_global *drm_lease_device_global;
     struct wl_global *seat_global;
     struct wl_global *data_device_manager_global;
 
@@ -683,6 +729,10 @@ struct wayland_state {
     struct wl_list tablet_pads;
     struct wl_list activation_token_builders;
     struct wl_list activation_tokens;
+    struct wl_list drm_lease_devices;
+    struct wl_list drm_lease_connectors;
+    struct wl_list drm_lease_requests;
+    struct wl_list drm_leases;
     struct wl_list output_clients;
     struct wl_list data_devices;
     struct wl_list data_sources;
@@ -729,6 +779,7 @@ struct wayland_state {
 
     bool initialized;
     bool dmabuf_initialized;
+    bool drm_lease_initialized;
 };
 
 #define wayland_state (active_window_manager_context->wayland_module_state)

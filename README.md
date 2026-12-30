@@ -105,6 +105,7 @@ Protocols advertised by the compositor:
 | `viewporter` | `wp_viewporter` | 1 | Surface cropping (`set_source`) and scaling (`set_destination`) with `buffer_scale`/`buffer_transform` ordering and full error validation |
 | `tablet-v2` | `zwp_tablet_manager_v2` | 2 | Tablets (`name`, `id`, `path`, v2 `bustype`), tools (all axes, buttons, `set_cursor` with role validation & hotspot offset, pointer-emulation fallback), pads (groups, modes, `mode_switch`, buttons, rings, strips, v2 dials, `set_feedback`, focus tracking) |
 | `xdg-activation-v1` | `xdg_activation_v1` | 1 | `xdg_activation_token_v1` (single-use expiring tokens, serial/focus focus-stealing prevention, `already_used` validation, cross-workspace & pre-map activation, `XDG_ACTIVATION_TOKEN` propagation on spawn) |
+| `drm-lease-v1` | `wp_drm_lease_device_v1` | 1 | `wp_drm_lease_connector_v1`, `wp_drm_lease_request_v1`, `wp_drm_lease_v1` (`non-desktop` connector discovery with EDID descriptions, non-master `drm_fd`, `drmModeCreateLease`/`drmModeRevokeLease`, request validation errors, VT switch revocation) |
 
 ## Layout
 

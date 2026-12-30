@@ -25,6 +25,10 @@ typedef bool (*Backend_Begin_Output_Frame_Procedure)(Output *output);
 typedef bool (*Backend_End_Output_Frame_Procedure)(Output *output);
 typedef void (*Backend_Schedule_Output_Frame_Procedure)(Output *output);
 typedef bool (*Backend_Switch_Virtual_Terminal_Procedure)(int terminal_number);
+typedef int (*Backend_Open_Drm_Lease_Read_Only_File_Descriptor_Procedure)(void);
+typedef bool (*Backend_Create_Drm_Lease_Procedure)(const u32 *connector_identifiers, int connector_count, int *output_lease_file_descriptor, u32 *output_lessee_identifier);
+typedef void (*Backend_Revoke_Drm_Lease_Procedure)(u32 lessee_identifier);
+typedef void (*Backend_Enumerate_Drm_Lease_Connectors_Procedure)(void);
 
 struct display_backend {
     const char *name;
@@ -40,6 +44,10 @@ struct display_backend {
     Backend_End_Output_Frame_Procedure end_output_frame;
     Backend_Schedule_Output_Frame_Procedure schedule_output_frame;
     Backend_Switch_Virtual_Terminal_Procedure switch_virtual_terminal;
+    Backend_Open_Drm_Lease_Read_Only_File_Descriptor_Procedure open_drm_lease_read_only_file_descriptor;
+    Backend_Create_Drm_Lease_Procedure create_drm_lease;
+    Backend_Revoke_Drm_Lease_Procedure revoke_drm_lease;
+    Backend_Enumerate_Drm_Lease_Connectors_Procedure enumerate_drm_lease_connectors;
 };
 
 struct backend_state {
@@ -80,6 +88,9 @@ void window_manager_handle_tablet_pad_strip(Wayland_Tablet_Pad *pad, u32 time_mi
 void window_manager_handle_tablet_pad_dial(Wayland_Tablet_Pad *pad, u32 time_milliseconds, u32 dial_index, s32 delta_value120);
 void window_manager_handle_output_resized(Output *output, int width, int height);
 void window_manager_handle_output_frame(Output *output);
+Wayland_Drm_Lease_Connector *wayland_drm_lease_add_connector(u32 connector_identifier, const char *name, const char *description);
+void wayland_drm_lease_remove_connector(Wayland_Drm_Lease_Connector *connector);
+void wayland_drm_lease_revoke_all_leases(void);
 
 void wayland_output_advertise(Output *output);
 void wayland_output_notify_mode_changed(Output *output);

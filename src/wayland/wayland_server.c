@@ -27,6 +27,10 @@ bool wayland_server_initialize(void) {
     wl_list_init(&wayland_state->tablet_pads);
     wl_list_init(&wayland_state->activation_token_builders);
     wl_list_init(&wayland_state->activation_tokens);
+    wl_list_init(&wayland_state->drm_lease_devices);
+    wl_list_init(&wayland_state->drm_lease_connectors);
+    wl_list_init(&wayland_state->drm_lease_requests);
+    wl_list_init(&wayland_state->drm_leases);
     wl_list_init(&wayland_state->output_clients);
     wl_list_init(&wayland_state->data_devices);
     wl_list_init(&wayland_state->data_sources);
@@ -123,6 +127,7 @@ void wayland_server_shutdown(void) {
     }
 
     wayland_dmabuf_shutdown();
+    wayland_drm_lease_shutdown();
     wayland_activation_shutdown();
     wayland_tablet_shutdown();
     wayland_viewporter_shutdown();

@@ -31,6 +31,19 @@
 
 #define MAXIMUM_OPEN_INPUT_DEVICES 128
 #define MAXIMUM_REFERENCED_TABLET_TOOLS 64
+#define MAXIMUM_DRM_ACTIVE_LEASES 16
+
+typedef struct drm_leasable_connector {
+    u32 connector_identifier;
+    char name[64];
+    char description[256];
+} Drm_Leasable_Connector;
+
+typedef struct drm_active_lease {
+    bool active;
+    u32 lessee_identifier;
+    u32 crtc_mask;
+} Drm_Active_Lease;
 
 typedef struct drm_framebuffer_info {
     int drm_file_descriptor;
@@ -87,6 +100,12 @@ typedef struct drm_backend_data {
     struct wl_event_source *idle_repaint_source;
     Drm_Output_Data *outputs[16];
     int output_count;
+
+    u32 used_crtc_mask;
+    u32 leased_crtc_mask;
+    Drm_Leasable_Connector leasable_connectors[MAXIMUM_DRM_LEASE_CONNECTORS];
+    int leasable_connector_count;
+    Drm_Active_Lease active_leases[MAXIMUM_DRM_ACTIVE_LEASES];
 } Drm_Backend_Data;
 
 #define drm_data ((Drm_Backend_Data *)backend_state->backend_data)
@@ -925,6 +944,7 @@ static void drm_seat_disable_callback(struct libseat *seat, void *user_data) {
     lock_screen_cancel_key_repeat();
     launcher_cancel_key_repeat();
     wayland_tablet_clear_all_tool_focus();
+    wayland_drm_lease_revoke_all_leases();
 
     if (data->libinput != NULL) {
         libinput_suspend(data->libinput);
@@ -1116,6 +1136,157 @@ static bool drm_initialize_egl(Drm_Backend_Data *data) {
     return true;
 }
 
+static const char *drm_connector_type_name(u32 connector_type) {
+    switch (connector_type) {
+        case DRM_MODE_CONNECTOR_VGA:         return "VGA";
+        case DRM_MODE_CONNECTOR_DVII:        return "DVI-I";
+        case DRM_MODE_CONNECTOR_DVID:        return "DVI-D";
+        case DRM_MODE_CONNECTOR_DVIA:        return "DVI-A";
+        case DRM_MODE_CONNECTOR_Composite:   return "Composite";
+        case DRM_MODE_CONNECTOR_SVIDEO:      return "SVIDEO";
+        case DRM_MODE_CONNECTOR_LVDS:        return "LVDS";
+        case DRM_MODE_CONNECTOR_Component:   return "Component";
+        case DRM_MODE_CONNECTOR_9PinDIN:     return "DIN";
+        case DRM_MODE_CONNECTOR_DisplayPort: return "DP";
+        case DRM_MODE_CONNECTOR_HDMIA:       return "HDMI-A";
+        case DRM_MODE_CONNECTOR_HDMIB:       return "HDMI-B";
+        case DRM_MODE_CONNECTOR_TV:          return "TV";
+        case DRM_MODE_CONNECTOR_eDP:         return "eDP";
+        case DRM_MODE_CONNECTOR_VIRTUAL:     return "Virtual";
+        case DRM_MODE_CONNECTOR_DSI:         return "DSI";
+        case DRM_MODE_CONNECTOR_DPI:         return "DPI";
+#ifdef DRM_MODE_CONNECTOR_WRITEBACK
+        case DRM_MODE_CONNECTOR_WRITEBACK:   return "Writeback";
+#endif
+#ifdef DRM_MODE_CONNECTOR_SPI
+        case DRM_MODE_CONNECTOR_SPI:         return "SPI";
+#endif
+#ifdef DRM_MODE_CONNECTOR_USB
+        case DRM_MODE_CONNECTOR_USB:         return "USB";
+#endif
+        default:                             return "Unknown";
+    }
+}
+
+static bool drm_connector_is_non_desktop(int drm_file_descriptor, const drmModeConnector *connector) {
+    if (drm_file_descriptor < 0 || connector == NULL) return false;
+
+    for (int i = 0; i < connector->count_props; i++) {
+        drmModePropertyRes *property = drmModeGetProperty(drm_file_descriptor, connector->props[i]);
+
+        if (property == NULL) continue;
+
+        bool matched = (strcmp(property->name, "non-desktop") == 0);
+        drmModeFreeProperty(property);
+
+        if (matched) {
+            return connector->prop_values[i] != 0;
+        }
+    }
+
+    return false;
+}
+
+static void drm_connector_format_description(int drm_file_descriptor, const drmModeConnector *connector, const char *connector_name, char *output, size_t output_capacity) {
+    if (output == NULL || output_capacity == 0) return;
+
+    char monitor_name[64] = { 0 };
+
+    if (drm_file_descriptor >= 0 && connector != NULL) {
+        for (int i = 0; i < connector->count_props; i++) {
+            drmModePropertyRes *property = drmModeGetProperty(drm_file_descriptor, connector->props[i]);
+
+            if (property == NULL) continue;
+
+            bool is_edid = (strcmp(property->name, "EDID") == 0);
+            drmModeFreeProperty(property);
+
+            if (!is_edid) continue;
+
+            drmModePropertyBlobRes *blob = drmModeGetPropertyBlob(drm_file_descriptor, (u32)connector->prop_values[i]);
+
+            if (blob != NULL && blob->data != NULL && blob->length >= 128) {
+                const u8 *edid_bytes = (const u8 *)blob->data;
+
+                for (int descriptor_index = 0; descriptor_index < 4; descriptor_index++) {
+                    const u8 *descriptor = edid_bytes + 54 + descriptor_index * 18;
+
+                    if (descriptor[0] == 0 && descriptor[1] == 0 && descriptor[2] == 0 && descriptor[3] == 0xFC) {
+                        int write_index = 0;
+
+                        for (int byte_index = 5; byte_index < 18 && write_index < (int)sizeof(monitor_name) - 1; byte_index++) {
+                            u8 value = descriptor[byte_index];
+
+                            if (value == '\n' || value == '\r' || value == '\0') break;
+                            if (value >= 0x20 && value <= 0x7E) {
+                                monitor_name[write_index++] = (char)value;
+                            }
+                        }
+
+                        while (write_index > 0 && monitor_name[write_index - 1] == ' ') {
+                            write_index -= 1;
+                        }
+
+                        monitor_name[write_index] = '\0';
+                        break;
+                    }
+                }
+            }
+
+            if (blob != NULL) {
+                drmModeFreePropertyBlob(blob);
+            }
+
+            break;
+        }
+    }
+
+    if (monitor_name[0] != '\0') {
+        snprintf(output, output_capacity, "%s (%s)", monitor_name, connector_name);
+    } else if (connector != NULL) {
+        snprintf(output, output_capacity, "%s (DRM connector %u)", connector_name, connector->connector_id);
+    } else {
+        snprintf(output, output_capacity, "%s", connector_name);
+    }
+}
+
+static u32 drm_query_plane_type(int drm_file_descriptor, u32 plane_identifier) {
+    u32 plane_type                = 0xFFFFFFFFU;
+    drmModeObjectProperties *properties = drmModeObjectGetProperties(drm_file_descriptor, plane_identifier, DRM_MODE_OBJECT_PLANE);
+
+    if (properties == NULL) return plane_type;
+
+    for (u32 i = 0; i < properties->count_props; i++) {
+        drmModePropertyRes *property = drmModeGetProperty(drm_file_descriptor, properties->props[i]);
+
+        if (property == NULL) continue;
+
+        if (strcmp(property->name, "type") == 0) {
+            plane_type = (u32)properties->prop_values[i];
+            drmModeFreeProperty(property);
+            break;
+        }
+
+        drmModeFreeProperty(property);
+    }
+
+    drmModeFreeObjectProperties(properties);
+    return plane_type;
+}
+
+static bool drm_append_unique_object_identifier(u32 *objects, int *object_count, int maximum_objects, u32 object_identifier) {
+    if (object_identifier == 0) return false;
+
+    for (int i = 0; i < *object_count; i++) {
+        if (objects[i] == object_identifier) return true;
+    }
+
+    if (*object_count >= maximum_objects) return false;
+
+    objects[(*object_count)++] = object_identifier;
+    return true;
+}
+
 static bool drm_setup_outputs(Drm_Backend_Data *data) {
     drmModeRes *resources = drmModeGetResources(data->drm_file_descriptor);
 
@@ -1129,12 +1300,34 @@ static bool drm_setup_outputs(Drm_Backend_Data *data) {
 
     u32 used_crtc_mask = 0;
 
-    for (int i = 0; i < resources->count_connectors && data->output_count < 16; i++) {
+    for (int i = 0; i < resources->count_connectors; i++) {
         drmModeConnector *connector = drmModeGetConnector(data->drm_file_descriptor, resources->connectors[i]);
 
         if (connector == NULL) continue;
 
-        if (connector->connection != DRM_MODE_CONNECTED || connector->count_modes <= 0) {
+        if (connector->connection != DRM_MODE_CONNECTED) {
+            drmModeFreeConnector(connector);
+            continue;
+        }
+
+        char connector_name[64];
+        snprintf(connector_name, sizeof(connector_name), "%s-%u",
+                 drm_connector_type_name(connector->connector_type),
+                 connector->connector_type_id);
+
+        if (drm_connector_is_non_desktop(data->drm_file_descriptor, connector)) {
+            if (data->leasable_connector_count < MAXIMUM_DRM_LEASE_CONNECTORS) {
+                Drm_Leasable_Connector *entry = &data->leasable_connectors[data->leasable_connector_count++];
+                entry->connector_identifier   = connector->connector_id;
+                snprintf(entry->name, sizeof(entry->name), "%s", connector_name);
+                drm_connector_format_description(data->drm_file_descriptor, connector, connector_name, entry->description, sizeof(entry->description));
+            }
+
+            drmModeFreeConnector(connector);
+            continue;
+        }
+
+        if (data->output_count >= 16 || connector->count_modes <= 0) {
             drmModeFreeConnector(connector);
             continue;
         }
@@ -1233,6 +1426,7 @@ static bool drm_setup_outputs(Drm_Backend_Data *data) {
     }
 
     drmModeFreeResources(resources);
+    data->used_crtc_mask = used_crtc_mask;
 
     if (data->output_count == 0) {
         fprintf(stderr, "Error: no connected DRM outputs found\n");
@@ -1290,6 +1484,8 @@ static bool drm_backend_initialize(struct wl_event_loop *event_loop) {
         data->supports_addfb2_modifiers = true;
     }
 
+    drmSetClientCap(data->drm_file_descriptor, DRM_CLIENT_CAP_UNIVERSAL_PLANES, 1);
+
     data->gbm_device = gbm_create_device(data->drm_file_descriptor);
 
     if (data->gbm_device == NULL) {
@@ -1330,6 +1526,7 @@ static void drm_backend_shutdown(void) {
     if (data->drm_event_source != NULL) wl_event_source_remove(data->drm_event_source);
     if (data->seat_event_source != NULL) wl_event_source_remove(data->seat_event_source);
 
+    wayland_drm_lease_revoke_all_leases();
     drm_input_shutdown(data);
 
     for (int i = 0; i < data->output_count; i++) {
@@ -1463,18 +1660,229 @@ static bool drm_backend_switch_virtual_terminal(int terminal_number) {
     return libseat_switch_session(data->seat, terminal_number) == 0;
 }
 
+static int drm_backend_open_lease_read_only_file_descriptor(void) {
+    Drm_Backend_Data *data = drm_data;
+
+    if (data == NULL || data->drm_device_path[0] == '\0') return -1;
+
+    int file_descriptor = open(data->drm_device_path, O_RDONLY | O_CLOEXEC);
+
+    if (file_descriptor < 0) return -1;
+
+    if (drmIsMaster(file_descriptor)) {
+        drmDropMaster(file_descriptor);
+    }
+
+    return file_descriptor;
+}
+
+static void drm_backend_enumerate_lease_connectors(void) {
+    Drm_Backend_Data *data = drm_data;
+
+    if (data == NULL) return;
+
+    for (int i = 0; i < data->leasable_connector_count; i++) {
+        const Drm_Leasable_Connector *entry = &data->leasable_connectors[i];
+        wayland_drm_lease_add_connector(entry->connector_identifier, entry->name, entry->description);
+    }
+}
+
+static bool drm_backend_create_lease(const u32 *connector_identifiers, int connector_count, int *output_lease_file_descriptor, u32 *output_lessee_identifier) {
+    Drm_Backend_Data *data = drm_data;
+
+    if (data == NULL || !data->session_active || data->drm_file_descriptor < 0) return false;
+    if (connector_identifiers == NULL || connector_count <= 0 || output_lease_file_descriptor == NULL || output_lessee_identifier == NULL) return false;
+
+    int active_slot = -1;
+
+    for (int i = 0; i < MAXIMUM_DRM_ACTIVE_LEASES; i++) {
+        if (!data->active_leases[i].active) {
+            active_slot = i;
+            break;
+        }
+    }
+
+    if (active_slot < 0) return false;
+
+    drmModeRes *resources = drmModeGetResources(data->drm_file_descriptor);
+
+    if (resources == NULL) return false;
+
+    drmModePlaneRes *plane_resources = drmModeGetPlaneResources(data->drm_file_descriptor);
+    u32 object_identifiers[MAXIMUM_DRM_LEASE_CONNECTORS * 4];
+    int object_count                 = 0;
+    u32 allocated_crtc_mask          = 0;
+    u32 unavailable_crtc_mask        = data->used_crtc_mask | data->leased_crtc_mask;
+    u32 used_plane_identifiers[MAXIMUM_DRM_LEASE_CONNECTORS * 2];
+    int used_plane_count             = 0;
+    bool succeeded                   = true;
+
+    for (int i = 0; i < connector_count && succeeded; i++) {
+        u32 connector_identifier    = connector_identifiers[i];
+        drmModeConnector *connector = drmModeGetConnector(data->drm_file_descriptor, connector_identifier);
+
+        if (connector == NULL || connector->connection != DRM_MODE_CONNECTED) {
+            if (connector != NULL) drmModeFreeConnector(connector);
+            succeeded = false;
+            break;
+        }
+
+        if (!drm_append_unique_object_identifier(object_identifiers, &object_count, (int)(sizeof(object_identifiers) / sizeof(object_identifiers[0])), connector_identifier)) {
+            drmModeFreeConnector(connector);
+            succeeded = false;
+            break;
+        }
+
+        int chosen_crtc_index   = -1;
+        u32 chosen_crtc_id      = 0;
+
+        for (int encoder_index = 0; encoder_index < connector->count_encoders && chosen_crtc_id == 0; encoder_index++) {
+            drmModeEncoder *encoder = drmModeGetEncoder(data->drm_file_descriptor, connector->encoders[encoder_index]);
+
+            if (encoder == NULL) continue;
+
+            for (int crtc_index = 0; crtc_index < resources->count_crtcs && crtc_index < 32; crtc_index++) {
+                u32 crtc_bit = (1U << crtc_index);
+
+                if ((encoder->possible_crtcs & crtc_bit) != 0 && (unavailable_crtc_mask & crtc_bit) == 0 && (allocated_crtc_mask & crtc_bit) == 0) {
+                    chosen_crtc_index = crtc_index;
+                    chosen_crtc_id    = resources->crtcs[crtc_index];
+                    break;
+                }
+            }
+
+            drmModeFreeEncoder(encoder);
+        }
+
+        drmModeFreeConnector(connector);
+
+        if (chosen_crtc_id == 0) {
+            succeeded = false;
+            break;
+        }
+
+        allocated_crtc_mask |= (1U << chosen_crtc_index);
+
+        if (!drm_append_unique_object_identifier(object_identifiers, &object_count, (int)(sizeof(object_identifiers) / sizeof(object_identifiers[0])), chosen_crtc_id)) {
+            succeeded = false;
+            break;
+        }
+
+        u32 primary_plane_id = 0;
+        u32 cursor_plane_id  = 0;
+
+        if (plane_resources != NULL) {
+            u32 crtc_bit = (1U << chosen_crtc_index);
+
+            for (u32 plane_index = 0; plane_index < plane_resources->count_planes; plane_index++) {
+                u32 plane_id      = plane_resources->planes[plane_index];
+                bool already_used = false;
+
+                for (int used_index = 0; used_index < used_plane_count; used_index++) {
+                    if (used_plane_identifiers[used_index] == plane_id) {
+                        already_used = true;
+                        break;
+                    }
+                }
+
+                if (already_used) continue;
+
+                drmModePlane *plane = drmModeGetPlane(data->drm_file_descriptor, plane_id);
+
+                if (plane == NULL) continue;
+
+                bool compatible = ((plane->possible_crtcs & crtc_bit) != 0);
+                drmModeFreePlane(plane);
+
+                if (!compatible) continue;
+
+                u32 plane_type = drm_query_plane_type(data->drm_file_descriptor, plane_id);
+
+                if (plane_type == DRM_PLANE_TYPE_PRIMARY && primary_plane_id == 0) {
+                    primary_plane_id = plane_id;
+                } else if (plane_type == DRM_PLANE_TYPE_CURSOR && cursor_plane_id == 0) {
+                    cursor_plane_id = plane_id;
+                }
+            }
+        }
+
+        if (primary_plane_id != 0) {
+            drm_append_unique_object_identifier(object_identifiers, &object_count, (int)(sizeof(object_identifiers) / sizeof(object_identifiers[0])), primary_plane_id);
+
+            if (used_plane_count < (int)(sizeof(used_plane_identifiers) / sizeof(used_plane_identifiers[0]))) {
+                used_plane_identifiers[used_plane_count++] = primary_plane_id;
+            }
+        }
+
+        if (cursor_plane_id != 0) {
+            drm_append_unique_object_identifier(object_identifiers, &object_count, (int)(sizeof(object_identifiers) / sizeof(object_identifiers[0])), cursor_plane_id);
+
+            if (used_plane_count < (int)(sizeof(used_plane_identifiers) / sizeof(used_plane_identifiers[0]))) {
+                used_plane_identifiers[used_plane_count++] = cursor_plane_id;
+            }
+        }
+    }
+
+    if (plane_resources != NULL) drmModeFreePlaneResources(plane_resources);
+    drmModeFreeResources(resources);
+
+    if (!succeeded || object_count <= 0) return false;
+
+    u32 lessee_identifier     = 0;
+    int lease_file_descriptor = drmModeCreateLease(data->drm_file_descriptor, object_identifiers, object_count, O_CLOEXEC, &lessee_identifier);
+
+    if (lease_file_descriptor < 0) {
+        return false;
+    }
+
+    data->active_leases[active_slot] = (Drm_Active_Lease) {
+        .active            = true,
+        .lessee_identifier = lessee_identifier,
+        .crtc_mask         = allocated_crtc_mask,
+    };
+    data->leased_crtc_mask |= allocated_crtc_mask;
+
+    *output_lease_file_descriptor = lease_file_descriptor;
+    *output_lessee_identifier     = lessee_identifier;
+    return true;
+}
+
+static void drm_backend_revoke_lease(u32 lessee_identifier) {
+    Drm_Backend_Data *data = drm_data;
+
+    if (data == NULL) return;
+
+    if (data->drm_file_descriptor >= 0 && lessee_identifier != 0) {
+        drmModeRevokeLease(data->drm_file_descriptor, lessee_identifier);
+    }
+
+    for (int i = 0; i < MAXIMUM_DRM_ACTIVE_LEASES; i++) {
+        if (data->active_leases[i].active && data->active_leases[i].lessee_identifier == lessee_identifier) {
+            data->leased_crtc_mask      &= ~data->active_leases[i].crtc_mask;
+            data->active_leases[i].active = false;
+            data->active_leases[i].lessee_identifier = 0;
+            data->active_leases[i].crtc_mask         = 0;
+            break;
+        }
+    }
+}
+
 static const Display_Backend drm_kms_backend = {
-    .name                           = "drm",
-    .label                          = "DRM/KMS (libseat + GBM)",
-    .default_modifier_is_alt        = false,
-    .defers_presentation_completion = true,
-    .initialize                     = drm_backend_initialize,
-    .shutdown                = drm_backend_shutdown,
-    .get_egl_display         = drm_backend_get_egl_display,
-    .get_egl_context         = drm_backend_get_egl_context,
-    .get_drm_device_path     = drm_backend_get_drm_device_path,
-    .begin_output_frame      = drm_backend_begin_output_frame,
-    .end_output_frame        = drm_backend_end_output_frame,
-    .schedule_output_frame   = drm_backend_schedule_output_frame,
-    .switch_virtual_terminal = drm_backend_switch_virtual_terminal,
+    .name                                      = "drm",
+    .label                                     = "DRM/KMS (libseat + GBM)",
+    .default_modifier_is_alt                   = false,
+    .defers_presentation_completion            = true,
+    .initialize                                = drm_backend_initialize,
+    .shutdown                                  = drm_backend_shutdown,
+    .get_egl_display                           = drm_backend_get_egl_display,
+    .get_egl_context                           = drm_backend_get_egl_context,
+    .get_drm_device_path                       = drm_backend_get_drm_device_path,
+    .begin_output_frame                        = drm_backend_begin_output_frame,
+    .end_output_frame                          = drm_backend_end_output_frame,
+    .schedule_output_frame                     = drm_backend_schedule_output_frame,
+    .switch_virtual_terminal                   = drm_backend_switch_virtual_terminal,
+    .open_drm_lease_read_only_file_descriptor  = drm_backend_open_lease_read_only_file_descriptor,
+    .create_drm_lease                          = drm_backend_create_lease,
+    .revoke_drm_lease                          = drm_backend_revoke_lease,
+    .enumerate_drm_lease_connectors            = drm_backend_enumerate_lease_connectors,
 };
