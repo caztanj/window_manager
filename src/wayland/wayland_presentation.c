@@ -82,6 +82,8 @@ void wayland_presentation_finish_output_frame(Output *output, u64 timestamp_nano
                                                 flags);
         wl_resource_destroy(feedback_resource);
     }
+
+    wayland_session_lock_notify_output_presented(output);
 }
 
 void wayland_presentation_discard_output_feedbacks(Output *output) {

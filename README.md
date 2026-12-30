@@ -107,6 +107,7 @@ Protocols advertised by the compositor:
 | `xdg-activation-v1` | `xdg_activation_v1` | 1 | `xdg_activation_token_v1` (single-use expiring tokens, serial/focus focus-stealing prevention, `already_used` validation, cross-workspace & pre-map activation, `XDG_ACTIVATION_TOKEN` propagation on spawn) |
 | `drm-lease-v1` | `wp_drm_lease_device_v1` | 1 | `wp_drm_lease_connector_v1`, `wp_drm_lease_request_v1`, `wp_drm_lease_v1` (`non-desktop` connector discovery with EDID descriptions, non-master `drm_fd`, `drmModeCreateLease`/`drmModeRevokeLease`, request validation errors, VT switch revocation) |
 | `linux-drm-syncobj-v1` | `wp_linux_drm_syncobj_manager_v1` | 1 | `wp_linux_drm_syncobj_timeline_v1`, `wp_linux_drm_syncobj_surface_v1` (explicit DMA-BUF acquire/release timelines, full error validation, handle deduplication & refcounting, EGL native fence acquire wait & release signaling) |
+| `ext-session-lock-v1` | `ext_session_lock_manager_v1` | 1 | `ext_session_lock_v1`, `ext_session_lock_surface_v1` (deferred `locked` until all outputs present, full error validation, multi-output resize/hot-remove, strict rendering/input/focus/clipboard isolation, abandoned-lock fallback and recovery) |
 
 ## Layout
 

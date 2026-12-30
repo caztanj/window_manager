@@ -100,6 +100,8 @@ typedef struct wayland_drm_lease_connector Wayland_Drm_Lease_Connector;
 typedef struct wayland_drm_lease Wayland_Drm_Lease;
 typedef struct wayland_drm_syncobj_timeline Wayland_Drm_Syncobj_Timeline;
 typedef struct wayland_drm_syncobj_surface Wayland_Drm_Syncobj_Surface;
+typedef struct wayland_session_lock Wayland_Session_Lock;
+typedef struct wayland_session_lock_surface Wayland_Session_Lock_Surface;
 
 struct window_manager_context {
     bool should_quit;
@@ -135,6 +137,17 @@ static _Thread_local Window_Manager_Context *active_window_manager_context = NUL
 
 bool lock_screen_is_locked(void);
 void lock_screen_emit_to_scene(Output *output, Scene_Command_Buffer *output_buffer);
+bool wayland_session_lock_is_locked(void);
+bool session_is_locked(void);
+void wayland_session_lock_emit_to_scene(Output *output, Scene_Command_Buffer *output_buffer);
+bool wayland_session_lock_surface_belongs_to_active_lock(const Wayland_Surface *surface);
+Wayland_Surface *wayland_session_lock_get_root_surface(Wayland_Surface *surface);
+Wayland_Surface *wayland_session_lock_get_mapped_surface_for_output(Output *output);
+bool wayland_session_lock_is_lock_client(struct wl_client *client);
+void wayland_session_lock_ensure_keyboard_focus(void);
+void wayland_session_lock_handle_output_resized(Output *output);
+void wayland_session_lock_handle_output_removed(Output *output);
+void wayland_session_lock_notify_output_presented(Output *output);
 bool launcher_is_open(void);
 void launcher_close(void);
 void launcher_emit_to_scene(Output *output, Scene_Command_Buffer *output_buffer);
@@ -161,6 +174,7 @@ bool launcher_update_scroll_animation(float64 delta_seconds);
 #include "wayland/wayland_activation.c"
 #include "wayland/wayland_drm_lease.c"
 #include "wayland/wayland_drm_syncobj.c"
+#include "wayland/wayland_session_lock.c"
 #include "wayland/wayland_server.c"
 
 #include "renderers/gles2.c"

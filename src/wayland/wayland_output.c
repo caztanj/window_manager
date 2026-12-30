@@ -128,11 +128,14 @@ void wayland_output_notify_mode_changed(Output *output) {
             wayland_surface_send_preferred_buffer_properties(surface, output);
         }
     }
+
+    wayland_session_lock_handle_output_resized(output);
 }
 
 void wayland_output_remove(Output *output) {
     if (output == NULL) return;
 
+    wayland_session_lock_handle_output_removed(output);
     wayland_presentation_discard_output_feedbacks(output);
 
     Wayland_Surface *surface = NULL;

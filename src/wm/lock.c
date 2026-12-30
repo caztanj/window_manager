@@ -389,7 +389,7 @@ bool lock_screen_is_caps_lock_active(void) {
 }
 
 void lock_screen_lock(void) {
-    if (lock_state->locked) return;
+    if (lock_state->locked || wayland_session_lock_is_locked()) return;
 
     launcher_close();
     lock_stop_key_repeat();

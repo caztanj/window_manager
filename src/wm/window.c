@@ -174,7 +174,7 @@ Managed_Window *window_create(Wayland_Xdg_Toplevel *toplevel, Wayland_Surface *s
 bool window_is_suspended(const Managed_Window *window) {
     if (window == NULL) return true;
 
-    if (lock_screen_is_locked()) return true;
+    if (session_is_locked()) return true;
 
     if (window->workspace_index != window_state->active_workspace_index) return true;
 
@@ -278,7 +278,7 @@ void window_focus(Managed_Window *target_window) {
     Managed_Window *previous_window = window_get_focused();
 
     if (previous_window == target_window) {
-        if (target_window != NULL && target_window->surface != NULL && !lock_screen_is_locked() && !launcher_is_open() && !wayland_xdg_has_active_popup_grab()) {
+        if (target_window != NULL && target_window->surface != NULL && !session_is_locked() && !launcher_is_open() && !wayland_xdg_has_active_popup_grab()) {
             wayland_seat_set_keyboard_focus(target_window->surface);
         }
 
@@ -305,10 +305,10 @@ void window_focus(Managed_Window *target_window) {
             wayland_xdg_client_ping_for_toplevel(target_window->toplevel, false);
         }
 
-        if (!lock_screen_is_locked() && !launcher_is_open() && !wayland_xdg_has_active_popup_grab()) {
+        if (!session_is_locked() && !launcher_is_open() && !wayland_xdg_has_active_popup_grab()) {
             wayland_seat_set_keyboard_focus(target_window->surface);
         }
-    } else if (!wayland_xdg_has_active_popup_grab()) {
+    } else if (!session_is_locked() && !wayland_xdg_has_active_popup_grab()) {
         wayland_seat_set_keyboard_focus(NULL);
     }
 
@@ -391,7 +391,7 @@ void window_unmap(Managed_Window *window) {
 
         if (fallback != NULL) {
             window_focus(fallback);
-        } else if (!wayland_xdg_has_active_popup_grab()) {
+        } else if (!session_is_locked() && !wayland_xdg_has_active_popup_grab()) {
             wayland_seat_set_keyboard_focus(NULL);
         }
     }
@@ -431,7 +431,7 @@ void window_destroy(Managed_Window *window) {
 
         if (fallback != NULL) {
             window_focus(fallback);
-        } else {
+        } else if (!session_is_locked()) {
             wayland_seat_set_keyboard_focus(NULL);
         }
     }

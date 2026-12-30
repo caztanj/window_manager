@@ -74,7 +74,7 @@ bool window_manager_update_visual_state(float64 delta_seconds) {
     return launcher_update_scroll_animation(delta_seconds);
 }
 
-static void scene_emit_surface_tree(Scene_Command_Buffer *buffer, Wayland_Surface *surface, float32 origin_x, float32 origin_y, float32 opacity) {
+void scene_emit_surface_tree(Scene_Command_Buffer *buffer, Wayland_Surface *surface, float32 origin_x, float32 origin_y, float32 opacity) {
     if (surface == NULL) return;
 
     Wayland_Subsurface *subsurface = NULL;
@@ -309,6 +309,20 @@ void scene_build_for_output(Output *output, Scene_Command_Buffer *output_buffer)
     output_buffer->commands = array_scene_command_new_with_allocator(temporary_allocator);
 
     if (output == NULL) return;
+
+    if (wayland_session_lock_is_locked()) {
+        wayland_session_lock_emit_to_scene(output, output_buffer);
+
+        if (!wayland_state->session_lock_abandoned) {
+            float32 cursor_x = 0.0f;
+            float32 cursor_y = 0.0f;
+
+            input_get_pointer_position(&cursor_x, &cursor_y);
+            scene_emit_cursor(output_buffer, cursor_x, cursor_y);
+        }
+
+        return;
+    }
 
     if (lock_screen_is_locked()) {
         lock_screen_emit_to_scene(output, output_buffer);

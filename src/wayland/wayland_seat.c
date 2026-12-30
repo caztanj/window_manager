@@ -240,6 +240,10 @@ static void wayland_pointer_set_cursor_request(struct wl_client *client, struct 
 
     if (!valid_serial) return;
 
+    if (lock_screen_is_locked() || (wayland_session_lock_is_locked() && !wayland_session_lock_is_lock_client(client))) {
+        return;
+    }
+
     if (surface_resource == NULL) {
         wayland_state->cursor_surface   = NULL;
         wayland_state->cursor_hotspot_x = 0;
@@ -324,7 +328,9 @@ static void wayland_seat_get_keyboard_request(struct wl_client *client, struct w
         wl_keyboard_send_repeat_info(keyboard_resource, 25, 400);
     }
 
-    if (!lock_screen_is_locked() && !launcher_is_open() && wayland_state->keyboard_focus != NULL && wayland_state->keyboard_focus->resource != NULL &&
+    if (!lock_screen_is_locked() && !launcher_is_open() &&
+        (!wayland_session_lock_is_locked() || wayland_session_lock_surface_belongs_to_active_lock(wayland_state->keyboard_focus)) &&
+        wayland_state->keyboard_focus != NULL && wayland_state->keyboard_focus->resource != NULL &&
         wl_resource_get_client(wayland_state->keyboard_focus->resource) == client) {
         struct wl_array pressed_keys;
         wayland_seat_populate_pressed_keys(&pressed_keys);
@@ -550,6 +556,10 @@ static void wayland_seat_send_selection_to_client(struct wl_client *client) {
 
     Wayland_Data_Source *source = wayland_state->selection_source;
     Wayland_Data_Device *device = NULL;
+
+    if (source != NULL && session_is_locked() && source->resource != NULL && wl_resource_get_client(source->resource) != client) {
+        source = NULL;
+    }
 
     wl_list_for_each(device, &wayland_state->data_devices, link) {
         if (wl_resource_get_client(device->resource) != client) continue;
@@ -842,6 +852,8 @@ static void wayland_data_device_start_drag_request(struct wl_client *client, str
 
     if (!valid_serial) return;
 
+    if (session_is_locked()) return;
+
     wayland_seat_cancel_drag();
 
     Wayland_Data_Source *source = (source_resource != NULL) ? wl_resource_get_user_data(source_resource) : NULL;
@@ -868,6 +880,10 @@ static void wayland_data_device_start_drag_request(struct wl_client *client, str
 
 static void wayland_data_device_set_selection_request(struct wl_client *client, struct wl_resource *resource, struct wl_resource *source_resource, uint32_t serial) {
     UNUSED(resource);
+
+    if (lock_screen_is_locked() || (wayland_session_lock_is_locked() && !wayland_session_lock_is_lock_client(client))) {
+        return;
+    }
 
     if (source_resource != NULL) {
         bool valid_serial = false;
@@ -1338,9 +1354,13 @@ void wayland_seat_send_touch_frame(void) {
     Wayland_Touch_Client *touch = NULL;
 
     wl_list_for_each(touch, &wayland_state->touch_clients, link) {
-        if (touch->resource != NULL) {
-            wl_touch_send_frame(touch->resource);
+        if (touch->resource == NULL) continue;
+
+        if (wayland_session_lock_is_locked() && !wayland_session_lock_is_lock_client(wl_resource_get_client(touch->resource))) {
+            continue;
         }
+
+        wl_touch_send_frame(touch->resource);
     }
 }
 
@@ -1353,9 +1373,13 @@ void wayland_seat_send_touch_cancel(void) {
     Wayland_Touch_Client *touch = NULL;
 
     wl_list_for_each(touch, &wayland_state->touch_clients, link) {
-        if (touch->resource != NULL) {
-            wl_touch_send_cancel(touch->resource);
+        if (touch->resource == NULL) continue;
+
+        if (wayland_session_lock_is_locked() && !wayland_session_lock_is_lock_client(wl_resource_get_client(touch->resource))) {
+            continue;
         }
+
+        wl_touch_send_cancel(touch->resource);
     }
 }
 

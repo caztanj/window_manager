@@ -676,6 +676,7 @@ void bar_emit_to_scene(Output *output, Scene_Command_Buffer *output_buffer) {
 }
 
 void bar_handle_clock_timer_tick(void) {
+    if (wayland_session_lock_is_locked()) return;
     if (!lock_screen_is_locked() && (settings.bar_height <= 0 || bar_active_workspace_has_fullscreen())) return;
 
     char clock_buffer[32];

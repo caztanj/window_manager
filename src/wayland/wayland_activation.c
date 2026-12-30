@@ -270,7 +270,7 @@ static void wayland_activation_activate_request(struct wl_client *client, struct
 
     if (matched_token == NULL) return;
 
-    if (lock_screen_is_locked() || launcher_is_open()) return;
+    if (session_is_locked() || launcher_is_open()) return;
 
     bool has_workspace  = matched_token->has_workspace;
     int workspace_index = matched_token->workspace_index;

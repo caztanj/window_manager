@@ -373,7 +373,7 @@ static void wayland_xdg_popup_dismiss_single(Wayland_Xdg_Popup *popup) {
 }
 
 static void wayland_xdg_popup_restore_keyboard_focus(void) {
-    if (lock_screen_is_locked() || launcher_is_open()) return;
+    if (session_is_locked() || launcher_is_open()) return;
 
     if (!wl_list_empty(&wayland_state->grabbed_popups)) {
         Wayland_Xdg_Popup *topmost = wl_container_of(wayland_state->grabbed_popups.prev, topmost, grab_link);
@@ -728,7 +728,7 @@ bool wayland_xdg_popup_is_on_active_workspace(Wayland_Xdg_Popup *popup) {
 
     if (root_window == NULL || !root_window->mapped) return false;
 
-    if (lock_screen_is_locked()) return false;
+    if (session_is_locked()) return false;
 
     return root_window->workspace_index == window_state->active_workspace_index;
 }

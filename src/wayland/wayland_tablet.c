@@ -215,6 +215,10 @@ static void wayland_tablet_tool_set_cursor_request(struct wl_client *client, str
 
     if (!client_has_focus && !is_same_cursor) return;
 
+    if (lock_screen_is_locked() || (wayland_session_lock_is_locked() && !wayland_session_lock_is_lock_client(client))) {
+        return;
+    }
+
     if (surface == NULL) {
         tool->cursor_surface   = NULL;
         tool->cursor_hidden    = true;
@@ -892,7 +896,9 @@ static void wayland_tablet_manager_get_tablet_seat_request(struct wl_client *cli
 
     Wayland_Surface *keyboard_focus = wayland_state->keyboard_focus;
 
-    if (!lock_screen_is_locked() && !launcher_is_open() && keyboard_focus != NULL && keyboard_focus->resource != NULL &&
+    if (!lock_screen_is_locked() && !launcher_is_open() &&
+        (!wayland_session_lock_is_locked() || wayland_session_lock_surface_belongs_to_active_lock(keyboard_focus)) &&
+        keyboard_focus != NULL && keyboard_focus->resource != NULL &&
         wl_resource_get_client(keyboard_focus->resource) == client) {
         wl_list_for_each(pad, &wayland_state->tablet_pads, link) {
             if (pad->removed) continue;
@@ -1118,7 +1124,9 @@ Wayland_Tablet_Pad *wayland_tablet_add_pad(const Tablet_Pad_Description *descrip
         wayland_tablet_pad_advertise_to_seat(pad, seat_client);
     }
 
-    if (!lock_screen_is_locked() && !launcher_is_open() && wayland_state->keyboard_focus != NULL) {
+    if (!lock_screen_is_locked() && !launcher_is_open() &&
+        (!wayland_session_lock_is_locked() || wayland_session_lock_surface_belongs_to_active_lock(wayland_state->keyboard_focus)) &&
+        wayland_state->keyboard_focus != NULL) {
         wayland_tablet_update_pad_focus(wayland_state->keyboard_focus);
     }
 

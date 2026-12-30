@@ -1256,7 +1256,7 @@ bool launcher_update_scroll_animation(float64 delta_seconds) {
 }
 
 void launcher_open(void) {
-    if (lock_screen_is_locked()) return;
+    if (session_is_locked()) return;
 
     if (launcher_state->open) {
         launcher_reset_cursor_blink();
@@ -1300,7 +1300,7 @@ void launcher_close(void) {
     launcher_state->scrollbar_hovered            = false;
     launcher_state->scrollbar_drag_grab_offset_y = 0.0f;
 
-    if (!lock_screen_is_locked()) {
+    if (!session_is_locked()) {
         Managed_Window *focused = window_get_focused();
 
         if (focused != NULL && focused->mapped && focused->workspace_index == window_state->active_workspace_index && focused->surface != NULL) {

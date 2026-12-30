@@ -1,6 +1,11 @@
 bool wayland_xdg_surface_validate_commit(Wayland_Xdg_Surface *xdg_surface, bool attaching_non_null_buffer);
 void wayland_xdg_surface_handle_commit(Wayland_Xdg_Surface *xdg_surface);
 void wayland_xdg_surface_handle_surface_destroy(Wayland_Surface *surface);
+bool wayland_session_lock_surface_validate_commit_pre(Wayland_Surface *surface, const Wayland_Surface_State *state);
+bool wayland_session_lock_surface_validate_commit_post(Wayland_Surface *surface);
+void wayland_session_lock_surface_handle_commit(Wayland_Surface *surface);
+Output *wayland_session_lock_surface_get_output(const Wayland_Surface *surface);
+void wayland_session_lock_handle_surface_destroy(Wayland_Surface *surface);
 void wayland_seat_clear_surface_focus(Wayland_Surface *surface);
 void wayland_seat_clear_surface_touch_focus(Wayland_Surface *surface);
 void wayland_seat_cancel_drag_for_surface(Wayland_Surface *surface);
@@ -569,6 +574,10 @@ static void wayland_surface_apply_state(Wayland_Surface *surface, Wayland_Surfac
         }
     }
 
+    if (!wayland_session_lock_surface_validate_commit_pre(surface, state)) {
+        return;
+    }
+
     if (!wayland_drm_syncobj_validate_commit(surface, state)) {
         return;
     }
@@ -784,6 +793,10 @@ static void wayland_surface_apply_state(Wayland_Surface *surface, Wayland_Surfac
         return;
     }
 
+    if (!wayland_session_lock_surface_validate_commit_post(surface)) {
+        return;
+    }
+
     state->has_damage = false;
 
     if (!wl_list_empty(&state->frame_callbacks)) {
@@ -803,7 +816,8 @@ static void wayland_surface_apply_state(Wayland_Surface *surface, Wayland_Surfac
     }
 
     if (surface->mapped) {
-        wayland_surface_update_entered_output(surface, backend_get_primary_output());
+        Output *lock_output = wayland_session_lock_surface_get_output(surface);
+        wayland_surface_update_entered_output(surface, lock_output != NULL ? lock_output : backend_get_primary_output());
     } else {
         wayland_surface_update_entered_output(surface, NULL);
     }
@@ -815,6 +829,10 @@ static void wayland_surface_apply_state(Wayland_Surface *surface, Wayland_Surfac
 
     if (surface->xdg_surface != NULL) {
         wayland_xdg_surface_handle_commit(surface->xdg_surface);
+    }
+
+    if (surface->role == WAYLAND_SURFACE_ROLE_SESSION_LOCK) {
+        wayland_session_lock_surface_handle_commit(surface);
     }
 
     backend_schedule_all_outputs();
@@ -861,6 +879,10 @@ static void wayland_surface_destroy_handler(struct wl_resource *resource) {
 
     if (surface->xdg_surface != NULL) {
         wayland_xdg_surface_handle_surface_destroy(surface);
+    }
+
+    if (surface->role == WAYLAND_SURFACE_ROLE_SESSION_LOCK) {
+        wayland_session_lock_handle_surface_destroy(surface);
     }
 
     if (surface->subsurface_data != NULL) {

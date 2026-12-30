@@ -9,6 +9,8 @@ struct output {
     bool frame_pending;
     bool needs_repaint;
     bool enabled;
+    bool session_lock_frame_rendered;
+    bool session_lock_frame_presented;
     void *backend_data;
     struct wl_global *wayland_output_global;
     struct wl_list in_flight_presentation_feedbacks;

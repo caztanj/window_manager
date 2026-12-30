@@ -14,6 +14,7 @@
 #include "xdg-activation-v1-server-protocol.h"
 #include "drm-lease-v1-server-protocol.h"
 #include "linux-drm-syncobj-v1-server-protocol.h"
+#include "ext-session-lock-v1-server-protocol.h"
 
 #define MAXIMUM_DMABUF_PLANES 4
 #define MAXIMUM_PENDING_XDG_CONFIGURES 64
@@ -29,6 +30,7 @@
 #define MAXIMUM_ACTIVATION_TOKENS 64
 #define ACTIVATION_TOKEN_STRING_LENGTH 33
 #define MAXIMUM_DRM_LEASE_CONNECTORS 16
+#define MAXIMUM_PENDING_SESSION_LOCK_CONFIGURES 64
 
 typedef struct wayland_input_serial_entry {
     u32 serial;
@@ -64,6 +66,7 @@ typedef enum {
     WAYLAND_SURFACE_ROLE_CURSOR,
     WAYLAND_SURFACE_ROLE_DND_ICON,
     WAYLAND_SURFACE_ROLE_TABLET_TOOL_CURSOR,
+    WAYLAND_SURFACE_ROLE_SESSION_LOCK,
 } Wayland_Surface_Role;
 
 struct wayland_dmabuf_buffer {
@@ -696,6 +699,40 @@ struct wayland_drm_syncobj_surface {
     Wayland_Surface *surface;
 };
 
+typedef struct wayland_session_lock_configure_entry {
+    u32 serial;
+    u32 width;
+    u32 height;
+} Wayland_Session_Lock_Configure_Entry;
+
+struct wayland_session_lock_surface {
+    struct wl_list link;
+    struct wl_resource *resource;
+    Wayland_Session_Lock *session_lock;
+    Wayland_Surface *surface;
+    Output *output;
+    bool inert;
+    bool configure_sent;
+    bool mapped;
+    Wayland_Session_Lock_Configure_Entry sent_configures[MAXIMUM_PENDING_SESSION_LOCK_CONFIGURES];
+    int sent_configure_count;
+    bool has_acknowledged_configure;
+    u32 acknowledged_width;
+    u32 acknowledged_height;
+    u32 last_acknowledged_configure_serial;
+};
+
+struct wayland_session_lock {
+    struct wl_list link;
+    struct wl_resource *resource;
+    struct wl_client *client;
+    struct wl_list surfaces;
+    bool locked;
+    bool finished;
+    bool unlocked;
+    bool took_over_abandoned_lock;
+};
+
 typedef struct wayland_data_source {
     struct wl_list link;
     struct wl_resource *resource;
@@ -741,6 +778,7 @@ struct wayland_state {
     struct wl_global *xdg_activation_global;
     struct wl_global *drm_lease_device_global;
     struct wl_global *drm_syncobj_manager_global;
+    struct wl_global *session_lock_manager_global;
     struct wl_global *seat_global;
     struct wl_global *data_device_manager_global;
 
@@ -765,6 +803,7 @@ struct wayland_state {
     struct wl_list drm_lease_requests;
     struct wl_list drm_leases;
     struct wl_list drm_syncobj_timelines;
+    struct wl_list session_locks;
     struct wl_list output_clients;
     struct wl_list data_devices;
     struct wl_list data_sources;
@@ -796,6 +835,10 @@ struct wayland_state {
     int cursor_hotspot_y;
 
     Wayland_Data_Source *selection_source;
+
+    Wayland_Session_Lock *active_session_lock;
+    bool session_locked;
+    bool session_lock_abandoned;
 
     bool drag_active;
     Wayland_Data_Source *drag_source;
