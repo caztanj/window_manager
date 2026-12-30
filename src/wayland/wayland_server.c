@@ -17,10 +17,16 @@ bool wayland_server_initialize(void) {
     wl_list_init(&wayland_state->xdg_toplevels);
     wl_list_init(&wayland_state->xdg_popups);
     wl_list_init(&wayland_state->grabbed_popups);
+    wl_list_init(&wayland_state->seat_clients);
     wl_list_init(&wayland_state->keyboard_clients);
     wl_list_init(&wayland_state->pointer_clients);
+    wl_list_init(&wayland_state->touch_clients);
+    wl_list_init(&wayland_state->output_clients);
     wl_list_init(&wayland_state->data_devices);
     wl_list_init(&wayland_state->data_sources);
+    wl_list_init(&wayland_state->data_offers);
+
+    wayland_state->seat_capabilities = WL_SEAT_CAPABILITY_POINTER | WL_SEAT_CAPABILITY_KEYBOARD;
 
     wayland_state->keymap_file_descriptor              = -1;
     wayland_state->dmabuf_format_table_file_descriptor = -1;

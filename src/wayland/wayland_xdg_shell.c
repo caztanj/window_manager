@@ -823,7 +823,16 @@ static void wayland_xdg_surface_apply_clamped_window_geometry(Wayland_Xdg_Surfac
 
         Wayland_Subsurface *subsurface = NULL;
 
-        wl_list_for_each(subsurface, &surface->subsurfaces, link) {
+        wl_list_for_each(subsurface, &surface->subsurfaces_below, link) {
+            if (subsurface->surface == NULL || subsurface->surface->width <= 0 || subsurface->surface->height <= 0) continue;
+
+            left   = MIN(left, subsurface->position_x);
+            top    = MIN(top, subsurface->position_y);
+            right  = MAX(right, subsurface->position_x + subsurface->surface->width);
+            bottom = MAX(bottom, subsurface->position_y + subsurface->surface->height);
+        }
+
+        wl_list_for_each(subsurface, &surface->subsurfaces_above, link) {
             if (subsurface->surface == NULL || subsurface->surface->width <= 0 || subsurface->surface->height <= 0) continue;
 
             left   = MIN(left, subsurface->position_x);

@@ -310,20 +310,96 @@ static int drm_libinput_event_handler(int file_descriptor, uint32_t mask, void *
                 break;
             }
 
+            case LIBINPUT_EVENT_DEVICE_ADDED:
+            case LIBINPUT_EVENT_DEVICE_REMOVED: {
+                struct libinput_device *device = libinput_event_get_device(event);
+
+                if (event_type == LIBINPUT_EVENT_DEVICE_ADDED &&
+                    libinput_device_has_capability(device, LIBINPUT_DEVICE_CAP_TOUCH)) {
+                    wayland_seat_set_touch_capability(true);
+                }
+
+                break;
+            }
+
+            case LIBINPUT_EVENT_TOUCH_DOWN: {
+                Output *output = backend_get_primary_output();
+
+                if (output != NULL) {
+                    struct libinput_event_touch *touch_event = libinput_event_get_touch_event(event);
+                    u32 time_milliseconds = (u32)(libinput_event_touch_get_time_usec(touch_event) / 1000ULL);
+                    s32 touch_id          = libinput_event_touch_get_slot(touch_event);
+                    float64 x             = libinput_event_touch_get_x_transformed(touch_event, (uint32_t)output->width);
+                    float64 y             = libinput_event_touch_get_y_transformed(touch_event, (uint32_t)output->height);
+
+                    window_manager_handle_touch_down(time_milliseconds, touch_id, x, y);
+                }
+
+                break;
+            }
+
+            case LIBINPUT_EVENT_TOUCH_MOTION: {
+                Output *output = backend_get_primary_output();
+
+                if (output != NULL) {
+                    struct libinput_event_touch *touch_event = libinput_event_get_touch_event(event);
+                    u32 time_milliseconds = (u32)(libinput_event_touch_get_time_usec(touch_event) / 1000ULL);
+                    s32 touch_id          = libinput_event_touch_get_slot(touch_event);
+                    float64 x             = libinput_event_touch_get_x_transformed(touch_event, (uint32_t)output->width);
+                    float64 y             = libinput_event_touch_get_y_transformed(touch_event, (uint32_t)output->height);
+
+                    window_manager_handle_touch_motion(time_milliseconds, touch_id, x, y);
+                }
+
+                break;
+            }
+
+            case LIBINPUT_EVENT_TOUCH_UP: {
+                struct libinput_event_touch *touch_event = libinput_event_get_touch_event(event);
+                u32 time_milliseconds = (u32)(libinput_event_touch_get_time_usec(touch_event) / 1000ULL);
+                s32 touch_id          = libinput_event_touch_get_slot(touch_event);
+
+                window_manager_handle_touch_up(time_milliseconds, touch_id);
+                break;
+            }
+
+            case LIBINPUT_EVENT_TOUCH_FRAME: {
+                window_manager_handle_touch_frame();
+                break;
+            }
+
+            case LIBINPUT_EVENT_TOUCH_CANCEL: {
+                window_manager_handle_touch_cancel();
+                break;
+            }
+
             case LIBINPUT_EVENT_POINTER_SCROLL_WHEEL:
             case LIBINPUT_EVENT_POINTER_SCROLL_FINGER:
             case LIBINPUT_EVENT_POINTER_SCROLL_CONTINUOUS: {
                 struct libinput_event_pointer *pointer_event = libinput_event_get_pointer_event(event);
                 u32 time_milliseconds = (u32)(libinput_event_pointer_get_time_usec(pointer_event) / 1000ULL);
+                u32 axis_source       = WL_POINTER_AXIS_SOURCE_WHEEL;
+
+                if (event_type == LIBINPUT_EVENT_POINTER_SCROLL_FINGER) {
+                    axis_source = WL_POINTER_AXIS_SOURCE_FINGER;
+                } else if (event_type == LIBINPUT_EVENT_POINTER_SCROLL_CONTINUOUS) {
+                    axis_source = WL_POINTER_AXIS_SOURCE_CONTINUOUS;
+                }
 
                 if (libinput_event_pointer_has_axis(pointer_event, LIBINPUT_POINTER_AXIS_SCROLL_VERTICAL)) {
                     float64 delta = libinput_event_pointer_get_scroll_value(pointer_event, LIBINPUT_POINTER_AXIS_SCROLL_VERTICAL);
-                    window_manager_handle_pointer_axis(time_milliseconds, false, delta);
+                    s32 value120  = (event_type == LIBINPUT_EVENT_POINTER_SCROLL_WHEEL)
+                        ? (s32)libinput_event_pointer_get_scroll_value_v120(pointer_event, LIBINPUT_POINTER_AXIS_SCROLL_VERTICAL)
+                        : 0;
+                    window_manager_handle_pointer_axis_detailed(time_milliseconds, false, delta, value120, axis_source, delta == 0.0);
                 }
 
                 if (libinput_event_pointer_has_axis(pointer_event, LIBINPUT_POINTER_AXIS_SCROLL_HORIZONTAL)) {
                     float64 delta = libinput_event_pointer_get_scroll_value(pointer_event, LIBINPUT_POINTER_AXIS_SCROLL_HORIZONTAL);
-                    window_manager_handle_pointer_axis(time_milliseconds, true, delta);
+                    s32 value120  = (event_type == LIBINPUT_EVENT_POINTER_SCROLL_WHEEL)
+                        ? (s32)libinput_event_pointer_get_scroll_value_v120(pointer_event, LIBINPUT_POINTER_AXIS_SCROLL_HORIZONTAL)
+                        : 0;
+                    window_manager_handle_pointer_axis_detailed(time_milliseconds, true, delta, value120, axis_source, delta == 0.0);
                 }
 
                 break;

@@ -21,11 +21,23 @@ struct input_state {
 #define input_state (active_window_manager_context->input_module_state)
 
 void wayland_seat_send_key(u32 time_milliseconds, u32 evdev_keycode, bool pressed);
+void wayland_seat_track_key_state(u32 evdev_keycode, bool pressed);
 void wayland_seat_send_modifiers(void);
 void wayland_seat_send_pointer_motion(Wayland_Surface *surface, u32 time_milliseconds, float64 surface_x, float64 surface_y);
 void wayland_seat_send_pointer_button(u32 time_milliseconds, u32 button_code, bool pressed);
 void wayland_seat_send_pointer_axis(u32 time_milliseconds, bool horizontal, float64 delta_value);
+void wayland_seat_send_pointer_axis_detailed(u32 time_milliseconds, bool horizontal, float64 delta_value, s32 value120, u32 axis_source, bool is_stop);
 void wayland_seat_update_pointer_focus(Wayland_Surface *surface, float64 surface_x, float64 surface_y);
+bool wayland_seat_drag_is_active(void);
+void wayland_seat_drag_handle_motion(Wayland_Surface *surface, u32 time_milliseconds, float64 surface_x, float64 surface_y);
+void wayland_seat_drag_handle_drop(void);
+void wayland_seat_cancel_drag(void);
+void wayland_seat_send_touch_down(Wayland_Surface *surface, u32 time_milliseconds, s32 touch_id, float64 surface_x, float64 surface_y);
+void wayland_seat_send_touch_motion(u32 time_milliseconds, s32 touch_id, float64 surface_x, float64 surface_y);
+void wayland_seat_send_touch_up(u32 time_milliseconds, s32 touch_id);
+void wayland_seat_send_touch_frame(void);
+void wayland_seat_send_touch_cancel(void);
+bool wayland_surface_accepts_input_at(const Wayland_Surface *surface, float64 local_x, float64 local_y);
 void wayland_xdg_dismiss_popups(void);
 void wayland_xdg_dismiss_grabbed_popups(void);
 bool wayland_xdg_popup_get_global_geometry(Wayland_Xdg_Popup *popup, Rectangle_Integer *output_geometry);
@@ -199,6 +211,8 @@ static bool input_handle_compositor_keybinding(xkb_keycode_t xkb_keycode, xkb_ke
 void window_manager_handle_key_event(u32 time_milliseconds, u32 evdev_keycode, bool pressed) {
     bool consumed = false;
 
+    wayland_seat_track_key_state(evdev_keycode, pressed);
+
     if (wayland_state->xkb_state != NULL) {
         xkb_keycode_t xkb_keycode = (xkb_keycode_t)(evdev_keycode + 8);
         xkb_keysym_t keysym       = xkb_state_key_get_one_sym(wayland_state->xkb_state, xkb_keycode);
@@ -279,6 +293,95 @@ void window_manager_handle_host_modifiers(u32 depressed, u32 latched, u32 locked
     wayland_seat_send_modifiers();
 }
 
+static Wayland_Surface *input_find_surface_in_tree(Wayland_Surface *surface, float64 origin_x, float64 origin_y, float64 target_x, float64 target_y, float64 *output_surface_x, float64 *output_surface_y, int depth) {
+    if (surface == NULL || depth > 32) return NULL;
+
+    Wayland_Subsurface *subsurface = NULL;
+
+    wl_list_for_each_reverse(subsurface, &surface->subsurfaces_above, link) {
+        Wayland_Surface *hit = input_find_surface_in_tree(subsurface->surface,
+                                                          origin_x + (float64)subsurface->position_x,
+                                                          origin_y + (float64)subsurface->position_y,
+                                                          target_x, target_y,
+                                                          output_surface_x, output_surface_y,
+                                                          depth + 1);
+
+        if (hit != NULL) return hit;
+    }
+
+    float64 draw_x = origin_x + (float64)surface->buffer_offset_x;
+    float64 draw_y = origin_y + (float64)surface->buffer_offset_y;
+
+    if (surface->has_window_geometry) {
+        draw_x -= (float64)surface->window_geometry.x;
+        draw_y -= (float64)surface->window_geometry.y;
+    }
+
+    float64 local_x = target_x - draw_x;
+    float64 local_y = target_y - draw_y;
+
+    if (wayland_surface_accepts_input_at(surface, local_x, local_y)) {
+        if (output_surface_x != NULL) *output_surface_x = local_x;
+        if (output_surface_y != NULL) *output_surface_y = local_y;
+        return surface;
+    }
+
+    wl_list_for_each_reverse(subsurface, &surface->subsurfaces_below, link) {
+        Wayland_Surface *hit = input_find_surface_in_tree(subsurface->surface,
+                                                          origin_x + (float64)subsurface->position_x,
+                                                          origin_y + (float64)subsurface->position_y,
+                                                          target_x, target_y,
+                                                          output_surface_x, output_surface_y,
+                                                          depth + 1);
+
+        if (hit != NULL) return hit;
+    }
+
+    return NULL;
+}
+
+static Wayland_Surface *input_find_surface_in_windows_with_mode(Window_Mode mode, float64 x, float64 y, float64 *output_surface_x, float64 *output_surface_y, Managed_Window **output_window) {
+    int workspace_index = window_state->active_workspace_index;
+    Output *output      = backend_get_primary_output();
+
+    for (int i = window_state->windows.count - 1; i >= 0; i--) {
+        Managed_Window *window = window_state->windows.data[i];
+
+        if (!window->mapped || window->workspace_index != workspace_index || window->mode != mode || window->surface == NULL) continue;
+
+        if (!rectangle_integer_contains_point(window->logical_geometry, (int)x, (int)y)) continue;
+
+        if (output != NULL && window->mode != WINDOW_MODE_FULLSCREEN && (int)y < layout_get_effective_bar_height(output)) continue;
+
+        int border_width          = (window->mode == WINDOW_MODE_FULLSCREEN || window->mode == WINDOW_MODE_MAXIMIZED) ? 0 : settings.border_width;
+        Rectangle_Integer content = rectangle_integer_inset(window->logical_geometry, border_width);
+        float64 origin_x          = (float64)content.x;
+        float64 origin_y          = (float64)content.y;
+
+        if (window->mode == WINDOW_MODE_FULLSCREEN) {
+            int effective_width  = window->surface->has_window_geometry ? window->surface->window_geometry.width : window->surface->width;
+            int effective_height = window->surface->has_window_geometry ? window->surface->window_geometry.height : window->surface->height;
+
+            if (effective_width > 0 && effective_width < content.width) {
+                origin_x += (float64)(content.width - effective_width) * 0.5;
+            }
+
+            if (effective_height > 0 && effective_height < content.height) {
+                origin_y += (float64)(content.height - effective_height) * 0.5;
+            }
+        }
+
+        Wayland_Surface *hit = input_find_surface_in_tree(window->surface, origin_x, origin_y, x, y, output_surface_x, output_surface_y, 0);
+
+        if (hit != NULL) {
+            if (output_window != NULL) *output_window = window;
+            return hit;
+        }
+    }
+
+    return NULL;
+}
+
 static Wayland_Surface *input_find_surface_at(float64 x, float64 y, float64 *output_surface_x, float64 *output_surface_y, Managed_Window **output_window) {
     if (output_window != NULL) *output_window = NULL;
 
@@ -292,52 +395,33 @@ static Wayland_Surface *input_find_surface_at(float64 x, float64 y, float64 *out
 
         if (!wayland_xdg_popup_get_global_geometry(popup, &global_geometry)) continue;
 
-        if (rectangle_integer_contains_point(global_geometry, (int)x, (int)y)) {
-            if (output_surface_x != NULL) *output_surface_x = x - (float64)global_geometry.x;
-            if (output_surface_y != NULL) *output_surface_y = y - (float64)global_geometry.y;
-            return popup->xdg_surface->surface;
-        }
+        Wayland_Surface *hit = input_find_surface_in_tree(popup->xdg_surface->surface,
+                                                          (float64)global_geometry.x,
+                                                          (float64)global_geometry.y,
+                                                          x, y,
+                                                          output_surface_x, output_surface_y,
+                                                          0);
+
+        if (hit != NULL) return hit;
     }
 
-    Managed_Window *window = window_hit_test((int)x, (int)y);
+    static const Window_Mode mode_order[4] = {
+        WINDOW_MODE_FULLSCREEN,
+        WINDOW_MODE_FLOATING,
+        WINDOW_MODE_MAXIMIZED,
+        WINDOW_MODE_TILED,
+    };
 
-    if (window == NULL || window->surface == NULL) {
-        if (output_surface_x != NULL) *output_surface_x = x;
-        if (output_surface_y != NULL) *output_surface_y = y;
-        return NULL;
+    for (int i = 0; i < 4; i++) {
+        Wayland_Surface *hit = input_find_surface_in_windows_with_mode(mode_order[i], x, y, output_surface_x, output_surface_y, output_window);
+
+        if (hit != NULL) return hit;
     }
 
-    Output *output = backend_get_primary_output();
+    if (output_surface_x != NULL) *output_surface_x = x;
+    if (output_surface_y != NULL) *output_surface_y = y;
 
-    if (output != NULL && window->mode != WINDOW_MODE_FULLSCREEN && (int)y < layout_get_effective_bar_height(output)) {
-        if (output_surface_x != NULL) *output_surface_x = x;
-        if (output_surface_y != NULL) *output_surface_y = y;
-        return NULL;
-    }
-
-    int border_width = (window->mode == WINDOW_MODE_FULLSCREEN || window->mode == WINDOW_MODE_MAXIMIZED) ? 0 : settings.border_width;
-    Rectangle_Integer content = rectangle_integer_inset(window->logical_geometry, border_width);
-    float64 origin_x          = (float64)content.x;
-    float64 origin_y          = (float64)content.y;
-
-    if (window->mode == WINDOW_MODE_FULLSCREEN) {
-        int effective_width  = window->surface->has_window_geometry ? window->surface->window_geometry.width : window->surface->width;
-        int effective_height = window->surface->has_window_geometry ? window->surface->window_geometry.height : window->surface->height;
-
-        if (effective_width > 0 && effective_width < content.width) {
-            origin_x += (float64)(content.width - effective_width) * 0.5;
-        }
-
-        if (effective_height > 0 && effective_height < content.height) {
-            origin_y += (float64)(content.height - effective_height) * 0.5;
-        }
-    }
-
-    if (output_window != NULL) *output_window = window;
-    if (output_surface_x != NULL) *output_surface_x = x - origin_x;
-    if (output_surface_y != NULL) *output_surface_y = y - origin_y;
-
-    return window->surface;
+    return NULL;
 }
 
 static void input_clamp_pointer_to_output(void) {
@@ -454,6 +538,12 @@ static void input_update_pointer_position_internal(u32 time_milliseconds) {
     Managed_Window *window   = NULL;
     Wayland_Surface *surface = input_find_surface_at(input_state->pointer_x, input_state->pointer_y, &surface_x, &surface_y, &window);
 
+    if (wayland_seat_drag_is_active()) {
+        wayland_seat_drag_handle_motion(surface, time_milliseconds, surface_x, surface_y);
+        backend_schedule_all_outputs();
+        return;
+    }
+
     if (wayland_xdg_has_active_popup_grab()) {
         struct wl_client *grab_client = wayland_xdg_get_popup_grab_client();
 
@@ -508,6 +598,12 @@ void window_manager_handle_pointer_button(u32 time_milliseconds, u32 button_code
             launcher_handle_pointer_button(output, input_state->pointer_x, input_state->pointer_y, button_code, pressed);
         }
 
+        return;
+    }
+
+    if (!pressed && wayland_seat_drag_is_active()) {
+        wayland_seat_drag_handle_drop();
+        backend_schedule_all_outputs();
         return;
     }
 
@@ -606,6 +702,67 @@ void window_manager_handle_pointer_axis(u32 time_milliseconds, bool horizontal, 
     }
 
     wayland_seat_send_pointer_axis(time_milliseconds, horizontal, delta_value);
+}
+
+void window_manager_handle_pointer_axis_detailed(u32 time_milliseconds, bool horizontal, float64 delta_value, s32 value120, u32 axis_source, bool is_stop) {
+    if (lock_screen_is_locked()) return;
+
+    if (launcher_is_open()) {
+        if (!is_stop) {
+            launcher_handle_pointer_axis(backend_get_primary_output(), horizontal, delta_value);
+        }
+
+        return;
+    }
+
+    wayland_seat_send_pointer_axis_detailed(time_milliseconds, horizontal, delta_value, value120, axis_source, is_stop);
+}
+
+void window_manager_handle_touch_down(u32 time_milliseconds, s32 touch_id, float64 x, float64 y) {
+    if (lock_screen_is_locked() || launcher_is_open()) return;
+
+    float64 surface_x        = 0.0;
+    float64 surface_y        = 0.0;
+    Managed_Window *window   = NULL;
+    Wayland_Surface *surface = input_find_surface_at(x, y, &surface_x, &surface_y, &window);
+
+    if (window != NULL) {
+        window_focus(window);
+    }
+
+    if (surface != NULL) {
+        wayland_seat_send_touch_down(surface, time_milliseconds, touch_id, surface_x, surface_y);
+    }
+
+    backend_schedule_all_outputs();
+}
+
+void window_manager_handle_touch_motion(u32 time_milliseconds, s32 touch_id, float64 x, float64 y) {
+    if (lock_screen_is_locked() || launcher_is_open()) return;
+
+    float64 surface_x        = 0.0;
+    float64 surface_y        = 0.0;
+    Wayland_Surface *surface = input_find_surface_at(x, y, &surface_x, &surface_y, NULL);
+
+    if (surface != NULL) {
+        wayland_seat_send_touch_motion(time_milliseconds, touch_id, surface_x, surface_y);
+    }
+}
+
+void window_manager_handle_touch_up(u32 time_milliseconds, s32 touch_id) {
+    if (lock_screen_is_locked() || launcher_is_open()) return;
+
+    wayland_seat_send_touch_up(time_milliseconds, touch_id);
+}
+
+void window_manager_handle_touch_frame(void) {
+    if (lock_screen_is_locked() || launcher_is_open()) return;
+
+    wayland_seat_send_touch_frame();
+}
+
+void window_manager_handle_touch_cancel(void) {
+    wayland_seat_send_touch_cancel();
 }
 
 void window_manager_handle_output_resized(Output *output, int width, int height) {

@@ -55,6 +55,12 @@ void window_manager_handle_pointer_motion_absolute(u32 time_milliseconds, float6
 void window_manager_handle_pointer_motion_relative(u32 time_milliseconds, float64 delta_x, float64 delta_y);
 void window_manager_handle_pointer_button(u32 time_milliseconds, u32 button_code, bool pressed);
 void window_manager_handle_pointer_axis(u32 time_milliseconds, bool horizontal, float64 delta_value);
+void window_manager_handle_pointer_axis_detailed(u32 time_milliseconds, bool horizontal, float64 delta_value, s32 value120, u32 axis_source, bool is_stop);
+void window_manager_handle_touch_down(u32 time_milliseconds, s32 touch_id, float64 x, float64 y);
+void window_manager_handle_touch_motion(u32 time_milliseconds, s32 touch_id, float64 x, float64 y);
+void window_manager_handle_touch_up(u32 time_milliseconds, s32 touch_id);
+void window_manager_handle_touch_frame(void);
+void window_manager_handle_touch_cancel(void);
 void window_manager_handle_output_resized(Output *output, int width, int height);
 void window_manager_handle_output_frame(Output *output);
 

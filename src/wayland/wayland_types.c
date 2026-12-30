@@ -12,6 +12,9 @@
 #define MAXIMUM_DMABUF_PLANES 4
 #define MAXIMUM_PENDING_XDG_CONFIGURES 64
 #define MAXIMUM_RECENT_INPUT_SERIALS 16
+#define MAXIMUM_REGION_RECTANGLES 32
+#define MAXIMUM_PRESSED_KEYS 64
+#define MAXIMUM_TOUCH_POINTS 16
 
 typedef struct wayland_input_serial_entry {
     u32 serial;
@@ -45,6 +48,7 @@ typedef enum {
     WAYLAND_SURFACE_ROLE_XDG_POPUP,
     WAYLAND_SURFACE_ROLE_SUBSURFACE,
     WAYLAND_SURFACE_ROLE_CURSOR,
+    WAYLAND_SURFACE_ROLE_DND_ICON,
 } Wayland_Surface_Role;
 
 struct wayland_dmabuf_buffer {
@@ -76,10 +80,14 @@ typedef struct wayland_frame_callback {
     struct wl_resource *resource;
 } Wayland_Frame_Callback;
 
+typedef struct wayland_region_data {
+    Rectangle_Integer rectangles[MAXIMUM_REGION_RECTANGLES];
+    int rectangle_count;
+} Wayland_Region_Data;
+
 typedef struct wayland_region {
     struct wl_resource *resource;
-    bool has_bounds;
-    Rectangle_Integer bounds;
+    Wayland_Region_Data data;
 } Wayland_Region;
 
 typedef struct wayland_surface_state {
@@ -89,14 +97,25 @@ typedef struct wayland_surface_state {
     bool has_new_buffer;
     int buffer_x;
     int buffer_y;
+    bool has_offset;
     int buffer_scale;
+    bool has_buffer_scale;
     u32 buffer_transform;
+    bool has_buffer_transform;
     bool has_damage;
+    bool has_input_region_update;
+    bool has_input_region;
+    Wayland_Region_Data input_region;
+    bool has_opaque_region_update;
+    bool has_opaque_region;
+    Wayland_Region_Data opaque_region;
     struct wl_list frame_callbacks;
+    struct wl_list release_callbacks;
 } Wayland_Surface_State;
 
 typedef struct wayland_subsurface {
     struct wl_list link;
+    struct wl_list pending_link;
     struct wl_resource *resource;
     Wayland_Surface *surface;
     Wayland_Surface *parent;
@@ -104,7 +123,11 @@ typedef struct wayland_subsurface {
     int position_y;
     int pending_position_x;
     int pending_position_y;
+    bool above_parent;
+    bool pending_above_parent;
     bool synchronized;
+    Wayland_Surface_State cached;
+    bool has_cached_state;
 } Wayland_Subsurface;
 
 struct wayland_surface {
@@ -125,13 +148,28 @@ struct wayland_surface {
     int width;
     int height;
     int buffer_scale;
+    u32 buffer_transform;
+    int buffer_offset_x;
+    int buffer_offset_y;
+    bool has_input_region;
+    Wayland_Region_Data input_region;
+    bool has_opaque_region;
+    Wayland_Region_Data opaque_region;
     bool mapped;
 
     struct wl_list pending_frame_callbacks;
     struct wl_list active_frame_callbacks;
+    struct wl_list current_release_callbacks;
 
-    struct wl_list subsurfaces;
+    struct wl_list subsurfaces_below;
+    struct wl_list subsurfaces_above;
+    struct wl_list pending_subsurfaces_below;
+    struct wl_list pending_subsurfaces_above;
     Wayland_Subsurface *subsurface_data;
+
+    Output *entered_output;
+    int last_preferred_buffer_scale;
+    u32 last_preferred_buffer_transform;
 
     bool has_window_geometry;
     Rectangle_Integer window_geometry;
@@ -246,6 +284,11 @@ struct wayland_xdg_popup {
     struct wl_list grab_link;
 };
 
+typedef struct wayland_seat_client {
+    struct wl_list link;
+    struct wl_resource *resource;
+} Wayland_Seat_Client;
+
 typedef struct wayland_keyboard_client {
     struct wl_list link;
     struct wl_resource *resource;
@@ -256,10 +299,32 @@ typedef struct wayland_pointer_client {
     struct wl_resource *resource;
 } Wayland_Pointer_Client;
 
+typedef struct wayland_touch_client {
+    struct wl_list link;
+    struct wl_resource *resource;
+} Wayland_Touch_Client;
+
+typedef struct wayland_output_client {
+    struct wl_list link;
+    struct wl_resource *resource;
+    Output *output;
+} Wayland_Output_Client;
+
+typedef struct wayland_touch_point {
+    bool active;
+    s32 id;
+    Wayland_Surface *surface;
+    float64 surface_x;
+    float64 surface_y;
+} Wayland_Touch_Point;
+
 typedef struct wayland_data_source {
     struct wl_list link;
     struct wl_resource *resource;
     Array_String mime_types;
+    u32 dnd_actions;
+    bool actions_set;
+    bool used_for_drag;
 } Wayland_Data_Source;
 
 typedef struct wayland_data_device {
@@ -268,9 +333,17 @@ typedef struct wayland_data_device {
 } Wayland_Data_Device;
 
 typedef struct wayland_data_offer {
+    struct wl_list link;
     struct wl_resource *resource;
     Wayland_Data_Source *source;
     bool source_valid;
+    bool is_dnd;
+    bool accepted;
+    bool dropped;
+    bool finished;
+    u32 dnd_actions;
+    u32 preferred_action;
+    u32 chosen_action;
 } Wayland_Data_Offer;
 
 struct wayland_state {
@@ -293,10 +366,21 @@ struct wayland_state {
     struct wl_list xdg_toplevels;
     struct wl_list xdg_popups;
     struct wl_list grabbed_popups;
+    struct wl_list seat_clients;
     struct wl_list keyboard_clients;
     struct wl_list pointer_clients;
+    struct wl_list touch_clients;
+    struct wl_list output_clients;
     struct wl_list data_devices;
     struct wl_list data_sources;
+    struct wl_list data_offers;
+
+    u32 seat_capabilities;
+    u32 pressed_keys[MAXIMUM_PRESSED_KEYS];
+    int pressed_key_count;
+    Wayland_Touch_Point touch_points[MAXIMUM_TOUCH_POINTS];
+    u32 last_pointer_enter_serial;
+    struct wl_client *last_pointer_enter_client;
 
     Wayland_Input_Serial_Entry recent_input_serials[MAXIMUM_RECENT_INPUT_SERIALS];
     int recent_input_serial_write_index;
@@ -315,6 +399,13 @@ struct wayland_state {
     int cursor_hotspot_y;
 
     Wayland_Data_Source *selection_source;
+
+    bool drag_active;
+    Wayland_Data_Source *drag_source;
+    Wayland_Surface *drag_origin;
+    Wayland_Surface *drag_icon;
+    Wayland_Surface *drag_focus;
+    Wayland_Data_Offer *drag_offer;
 
     Array_Dmabuf_Format_Modifier dmabuf_formats;
     int dmabuf_format_table_file_descriptor;

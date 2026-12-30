@@ -50,6 +50,7 @@ typedef struct gles2_texture_program {
     GLint uniform_texture;
     GLint uniform_opacity;
     GLint uniform_y_inverted;
+    GLint uniform_buffer_transform;
     GLint uniform_swap_red_blue;
     GLint uniform_force_opaque;
     GLint uniform_tint;
@@ -180,9 +181,26 @@ static const char *gles2_texture_vertex_source =
     "uniform vec4 u_rectangle;\n"
     "uniform vec4 u_source_uv;\n"
     "uniform float u_y_inverted;\n"
+    "uniform float u_buffer_transform;\n"
     "varying vec2 v_texcoord;\n"
     "void main() {\n"
     "    vec2 uv = u_source_uv.xy + a_position * u_source_uv.zw;\n"
+    "    int transform = int(u_buffer_transform + 0.5);\n"
+    "    if (transform == 1) {\n"
+    "        uv = vec2(1.0 - uv.y, uv.x);\n"
+    "    } else if (transform == 2) {\n"
+    "        uv = vec2(1.0 - uv.x, 1.0 - uv.y);\n"
+    "    } else if (transform == 3) {\n"
+    "        uv = vec2(uv.y, 1.0 - uv.x);\n"
+    "    } else if (transform == 4) {\n"
+    "        uv = vec2(1.0 - uv.x, uv.y);\n"
+    "    } else if (transform == 5) {\n"
+    "        uv = vec2(1.0 - uv.y, 1.0 - uv.x);\n"
+    "    } else if (transform == 6) {\n"
+    "        uv = vec2(uv.x, 1.0 - uv.y);\n"
+    "    } else if (transform == 7) {\n"
+    "        uv = vec2(uv.y, uv.x);\n"
+    "    }\n"
     "    if (u_y_inverted > 0.5) {\n"
     "        uv.y = 1.0 - uv.y;\n"
     "    }\n"
@@ -234,9 +252,10 @@ static void gles2_populate_texture_program(Gles2_Texture_Program *program, GLuin
     program->uniform_rectangle     = glGetUniformLocation(program_id, "u_rectangle");
     program->uniform_source_uv     = glGetUniformLocation(program_id, "u_source_uv");
     program->uniform_texture       = glGetUniformLocation(program_id, "u_texture");
-    program->uniform_opacity       = glGetUniformLocation(program_id, "u_opacity");
-    program->uniform_y_inverted    = glGetUniformLocation(program_id, "u_y_inverted");
-    program->uniform_swap_red_blue = glGetUniformLocation(program_id, "u_swap_red_blue");
+    program->uniform_opacity          = glGetUniformLocation(program_id, "u_opacity");
+    program->uniform_y_inverted       = glGetUniformLocation(program_id, "u_y_inverted");
+    program->uniform_buffer_transform = glGetUniformLocation(program_id, "u_buffer_transform");
+    program->uniform_swap_red_blue    = glGetUniformLocation(program_id, "u_swap_red_blue");
     program->uniform_force_opaque  = glGetUniformLocation(program_id, "u_force_opaque");
     program->uniform_tint          = glGetUniformLocation(program_id, "u_tint");
 }
@@ -738,6 +757,10 @@ static void gles2_render_scene(const Scene_Command_Buffer *command_buffer, int v
                 glUniform4f(program->uniform_source_uv, command->source_rectangle.x, command->source_rectangle.y, command->source_rectangle.width, command->source_rectangle.height);
                 glUniform1f(program->uniform_opacity, command->opacity);
                 glUniform1f(program->uniform_y_inverted, command->texture.y_inverted ? 1.0f : 0.0f);
+
+                if (program->uniform_buffer_transform >= 0) {
+                    glUniform1f(program->uniform_buffer_transform, (float32)command->buffer_transform);
+                }
 
                 if (program->uniform_swap_red_blue >= 0) {
                     glUniform1f(program->uniform_swap_red_blue, command->texture.swap_red_blue ? 1.0f : 0.0f);

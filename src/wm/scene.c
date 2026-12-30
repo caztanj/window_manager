@@ -14,6 +14,7 @@ typedef struct scene_command {
     float32 opacity;
     float32 corner_radius;
     bool has_tint;
+    u32 buffer_transform;
     Renderer_Texture texture;
 } Scene_Command;
 
@@ -75,9 +76,18 @@ bool window_manager_update_visual_state(float64 delta_seconds) {
 static void scene_emit_surface_tree(Scene_Command_Buffer *buffer, Wayland_Surface *surface, float32 origin_x, float32 origin_y, float32 opacity) {
     if (surface == NULL) return;
 
+    Wayland_Subsurface *subsurface = NULL;
+
+    wl_list_for_each(subsurface, &surface->subsurfaces_below, link) {
+        float32 child_x = origin_x + (float32)subsurface->position_x;
+        float32 child_y = origin_y + (float32)subsurface->position_y;
+
+        scene_emit_surface_tree(buffer, subsurface->surface, child_x, child_y, opacity);
+    }
+
     if (surface->mapped && surface->texture.valid && surface->width > 0 && surface->height > 0) {
-        float32 draw_x = origin_x;
-        float32 draw_y = origin_y;
+        float32 draw_x = origin_x + (float32)surface->buffer_offset_x;
+        float32 draw_y = origin_y + (float32)surface->buffer_offset_y;
 
         if (surface->has_window_geometry) {
             draw_x -= (float32)surface->window_geometry.x;
@@ -94,13 +104,12 @@ static void scene_emit_surface_tree(Scene_Command_Buffer *buffer, Wayland_Surfac
             },
             .source_rectangle = { 0.0f, 0.0f, 1.0f, 1.0f },
             .opacity          = opacity,
+            .buffer_transform = surface->buffer_transform,
             .texture          = surface->texture,
         });
     }
 
-    Wayland_Subsurface *subsurface = NULL;
-
-    wl_list_for_each(subsurface, &surface->subsurfaces, link) {
+    wl_list_for_each(subsurface, &surface->subsurfaces_above, link) {
         float32 child_x = origin_x + (float32)subsurface->position_x;
         float32 child_y = origin_y + (float32)subsurface->position_y;
 
@@ -210,6 +219,10 @@ static void scene_emit_default_cursor(Scene_Command_Buffer *buffer, float32 curs
 }
 
 void scene_emit_cursor(Scene_Command_Buffer *buffer, float32 cursor_x, float32 cursor_y) {
+    if (wayland_state->drag_active && wayland_state->drag_icon != NULL && wayland_state->drag_icon->mapped && wayland_state->drag_icon->texture.valid) {
+        scene_emit_surface_tree(buffer, wayland_state->drag_icon, cursor_x, cursor_y, 0.9f);
+    }
+
     Wayland_Surface *cursor_surface = wayland_state->cursor_surface;
 
     if (cursor_surface != NULL && cursor_surface->mapped && cursor_surface->texture.valid) {
@@ -223,6 +236,7 @@ void scene_emit_cursor(Scene_Command_Buffer *buffer, float32 cursor_x, float32 c
             },
             .source_rectangle = { 0.0f, 0.0f, 1.0f, 1.0f },
             .opacity          = 1.0f,
+            .buffer_transform = cursor_surface->buffer_transform,
             .texture          = cursor_surface->texture,
         });
 

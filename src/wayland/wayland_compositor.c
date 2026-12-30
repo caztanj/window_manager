@@ -2,6 +2,138 @@ bool wayland_xdg_surface_validate_commit(Wayland_Xdg_Surface *xdg_surface, bool 
 void wayland_xdg_surface_handle_commit(Wayland_Xdg_Surface *xdg_surface);
 void wayland_xdg_surface_handle_surface_destroy(Wayland_Surface *surface);
 void wayland_seat_clear_surface_focus(Wayland_Surface *surface);
+void wayland_seat_clear_surface_touch_focus(Wayland_Surface *surface);
+void wayland_seat_cancel_drag_for_surface(Wayland_Surface *surface);
+void wayland_output_send_surface_enter(Wayland_Surface *surface, Output *output);
+void wayland_output_send_surface_leave(Wayland_Surface *surface, Output *output);
+
+static bool wayland_region_rectangles_intersect(Rectangle_Integer a, Rectangle_Integer b) {
+    return a.x < b.x + b.width &&
+           a.x + a.width > b.x &&
+           a.y < b.y + b.height &&
+           a.y + a.height > b.y;
+}
+
+static void wayland_region_append_rectangle(Wayland_Region_Data *region, Rectangle_Integer rectangle) {
+    if (rectangle.width <= 0 || rectangle.height <= 0) return;
+
+    if (region->rectangle_count >= MAXIMUM_REGION_RECTANGLES) return;
+
+    region->rectangles[region->rectangle_count++] = rectangle;
+}
+
+static void wayland_region_add_rectangle(Wayland_Region_Data *region, Rectangle_Integer rectangle) {
+    if (region == NULL || rectangle.width <= 0 || rectangle.height <= 0) return;
+
+    for (int i = 0; i < region->rectangle_count; i++) {
+        Rectangle_Integer existing = region->rectangles[i];
+
+        if (rectangle.x >= existing.x &&
+            rectangle.y >= existing.y &&
+            rectangle.x + rectangle.width <= existing.x + existing.width &&
+            rectangle.y + rectangle.height <= existing.y + existing.height) {
+            return;
+        }
+    }
+
+    wayland_region_append_rectangle(region, rectangle);
+}
+
+static void wayland_region_subtract_rectangle(Wayland_Region_Data *region, Rectangle_Integer cut) {
+    if (region == NULL || cut.width <= 0 || cut.height <= 0) return;
+
+    Wayland_Region_Data output = { 0 };
+
+    for (int i = 0; i < region->rectangle_count; i++) {
+        Rectangle_Integer current = region->rectangles[i];
+
+        if (!wayland_region_rectangles_intersect(current, cut)) {
+            wayland_region_append_rectangle(&output, current);
+            continue;
+        }
+
+        int current_left   = current.x;
+        int current_top    = current.y;
+        int current_right  = current.x + current.width;
+        int current_bottom = current.y + current.height;
+
+        int overlap_left   = MAX(current_left, cut.x);
+        int overlap_top    = MAX(current_top, cut.y);
+        int overlap_right  = MIN(current_right, cut.x + cut.width);
+        int overlap_bottom = MIN(current_bottom, cut.y + cut.height);
+
+        if (overlap_top > current_top) {
+            wayland_region_append_rectangle(&output, (Rectangle_Integer) {
+                .x      = current_left,
+                .y      = current_top,
+                .width  = current_right - current_left,
+                .height = overlap_top - current_top,
+            });
+        }
+
+        if (overlap_bottom < current_bottom) {
+            wayland_region_append_rectangle(&output, (Rectangle_Integer) {
+                .x      = current_left,
+                .y      = overlap_bottom,
+                .width  = current_right - current_left,
+                .height = current_bottom - overlap_bottom,
+            });
+        }
+
+        if (overlap_left > current_left) {
+            wayland_region_append_rectangle(&output, (Rectangle_Integer) {
+                .x      = current_left,
+                .y      = overlap_top,
+                .width  = overlap_left - current_left,
+                .height = overlap_bottom - overlap_top,
+            });
+        }
+
+        if (overlap_right < current_right) {
+            wayland_region_append_rectangle(&output, (Rectangle_Integer) {
+                .x      = overlap_right,
+                .y      = overlap_top,
+                .width  = current_right - overlap_right,
+                .height = overlap_bottom - overlap_top,
+            });
+        }
+    }
+
+    *region = output;
+}
+
+bool wayland_region_contains_point(const Wayland_Region_Data *region, int x, int y) {
+    if (region == NULL) return false;
+
+    for (int i = 0; i < region->rectangle_count; i++) {
+        if (rectangle_integer_contains_point(region->rectangles[i], x, y)) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+bool wayland_surface_accepts_input_at(const Wayland_Surface *surface, float64 local_x, float64 local_y) {
+    if (surface == NULL || !surface->mapped) return false;
+
+    if (local_x < 0.0 || local_y < 0.0 || local_x >= (float64)surface->width || local_y >= (float64)surface->height) {
+        return false;
+    }
+
+    if (!surface->has_input_region) {
+        return true;
+    }
+
+    return wayland_region_contains_point(&surface->input_region, (int)local_x, (int)local_y);
+}
+
+static bool wayland_buffer_transform_swaps_dimensions(u32 transform) {
+    return transform == WL_OUTPUT_TRANSFORM_90 ||
+           transform == WL_OUTPUT_TRANSFORM_270 ||
+           transform == WL_OUTPUT_TRANSFORM_FLIPPED_90 ||
+           transform == WL_OUTPUT_TRANSFORM_FLIPPED_270;
+}
 
 static void wayland_frame_callback_destroy_handler(struct wl_resource *resource) {
     Wayland_Frame_Callback *callback = wl_resource_get_user_data(resource);
@@ -12,23 +144,150 @@ static void wayland_frame_callback_destroy_handler(struct wl_resource *resource)
     memory_free(default_allocator, callback);
 }
 
-static void wayland_pending_buffer_destroy_listener(struct wl_listener *listener, void *data) {
+static void wayland_callback_list_destroy(struct wl_list *list) {
+    Wayland_Frame_Callback *callback = NULL;
+    Wayland_Frame_Callback *temporary_callback = NULL;
+
+    wl_list_for_each_safe(callback, temporary_callback, list, link) {
+        wl_resource_set_user_data(callback->resource, NULL);
+        wl_list_remove(&callback->link);
+        memory_free(default_allocator, callback);
+    }
+}
+
+static void wayland_callback_list_fire_done(struct wl_list *list, u32 callback_data) {
+    Wayland_Frame_Callback *callback = NULL;
+    Wayland_Frame_Callback *temporary_callback = NULL;
+
+    wl_list_for_each_safe(callback, temporary_callback, list, link) {
+        wl_callback_send_done(callback->resource, callback_data);
+        wl_resource_destroy(callback->resource);
+    }
+}
+
+static void wayland_state_buffer_destroy_listener(struct wl_listener *listener, void *data) {
     UNUSED(data);
 
-    Wayland_Surface_State *state = wl_container_of(listener, state, buffer_destroy_listener);
+    Wayland_Surface_State *state       = wl_container_of(listener, state, buffer_destroy_listener);
     state->buffer_resource             = NULL;
     state->has_buffer_destroy_listener = false;
     wl_list_remove(&listener->link);
 }
 
+static void wayland_surface_state_initialize(Wayland_Surface_State *state) {
+    memset(state, 0, sizeof(*state));
+    state->buffer_scale     = 1;
+    state->buffer_transform = WL_OUTPUT_TRANSFORM_NORMAL;
+    wl_list_init(&state->frame_callbacks);
+    wl_list_init(&state->release_callbacks);
+}
+
+static void wayland_surface_state_clear_buffer(Wayland_Surface_State *state) {
+    if (state->has_buffer_destroy_listener) {
+        wl_list_remove(&state->buffer_destroy_listener.link);
+        state->has_buffer_destroy_listener = false;
+    }
+
+    state->buffer_resource = NULL;
+}
+
+static void wayland_surface_state_reset(Wayland_Surface_State *state) {
+    wayland_surface_state_clear_buffer(state);
+    wayland_callback_list_destroy(&state->frame_callbacks);
+    wayland_callback_list_destroy(&state->release_callbacks);
+    state->has_new_buffer           = false;
+    state->buffer_x                 = 0;
+    state->buffer_y                 = 0;
+    state->has_offset               = false;
+    state->buffer_scale             = 1;
+    state->has_buffer_scale         = false;
+    state->buffer_transform         = WL_OUTPUT_TRANSFORM_NORMAL;
+    state->has_buffer_transform     = false;
+    state->has_damage               = false;
+    state->has_input_region_update  = false;
+    state->has_input_region         = false;
+    state->has_opaque_region_update = false;
+    state->has_opaque_region        = false;
+}
+
+static void wayland_surface_state_merge_into(Wayland_Surface_State *destination, Wayland_Surface_State *source) {
+    if (source->has_new_buffer) {
+        struct wl_resource *buffer_resource = source->buffer_resource;
+        wayland_surface_state_clear_buffer(source);
+        source->has_new_buffer = false;
+
+        wayland_surface_state_clear_buffer(destination);
+        destination->buffer_resource = buffer_resource;
+        destination->has_new_buffer  = true;
+
+        if (buffer_resource != NULL) {
+            destination->buffer_destroy_listener.notify = wayland_state_buffer_destroy_listener;
+            wl_resource_add_destroy_listener(buffer_resource, &destination->buffer_destroy_listener);
+            destination->has_buffer_destroy_listener = true;
+        }
+    }
+
+    if (source->has_offset) {
+        destination->buffer_x   = source->buffer_x;
+        destination->buffer_y   = source->buffer_y;
+        destination->has_offset = true;
+        source->buffer_x        = 0;
+        source->buffer_y        = 0;
+        source->has_offset      = false;
+    }
+
+    if (source->has_buffer_scale) {
+        destination->buffer_scale     = source->buffer_scale;
+        destination->has_buffer_scale = true;
+        source->has_buffer_scale      = false;
+    }
+
+    if (source->has_buffer_transform) {
+        destination->buffer_transform     = source->buffer_transform;
+        destination->has_buffer_transform = true;
+        source->has_buffer_transform      = false;
+    }
+
+    if (source->has_damage) {
+        destination->has_damage = true;
+        source->has_damage      = false;
+    }
+
+    if (source->has_input_region_update) {
+        destination->has_input_region_update = true;
+        destination->has_input_region        = source->has_input_region;
+        destination->input_region            = source->input_region;
+        source->has_input_region_update      = false;
+    }
+
+    if (source->has_opaque_region_update) {
+        destination->has_opaque_region_update = true;
+        destination->has_opaque_region        = source->has_opaque_region;
+        destination->opaque_region            = source->opaque_region;
+        source->has_opaque_region_update      = false;
+    }
+
+    if (!wl_list_empty(&source->frame_callbacks)) {
+        wl_list_insert_list(destination->frame_callbacks.prev, &source->frame_callbacks);
+        wl_list_init(&source->frame_callbacks);
+    }
+
+    if (!wl_list_empty(&source->release_callbacks)) {
+        wayland_callback_list_fire_done(&destination->release_callbacks, 0);
+        wl_list_insert_list(destination->release_callbacks.prev, &source->release_callbacks);
+        wl_list_init(&source->release_callbacks);
+    }
+}
+
 static void wayland_current_buffer_destroy_listener(struct wl_listener *listener, void *data) {
     UNUSED(data);
 
-    Wayland_Surface *surface = wl_container_of(listener, surface, current_buffer_destroy_listener);
-    surface->current_buffer_resource          = NULL;
+    Wayland_Surface *surface                     = wl_container_of(listener, surface, current_buffer_destroy_listener);
+    surface->current_buffer_resource             = NULL;
     surface->has_current_buffer_destroy_listener = false;
-    surface->current_buffer_is_dmabuf         = false;
+    surface->current_buffer_is_dmabuf            = false;
     wl_list_remove(&listener->link);
+    wayland_callback_list_fire_done(&surface->current_release_callbacks, 0);
 }
 
 static void wayland_surface_release_current_buffer(Wayland_Surface *surface) {
@@ -47,15 +306,300 @@ static void wayland_surface_release_current_buffer(Wayland_Surface *surface) {
     }
 
     surface->current_buffer_is_dmabuf = false;
+    wayland_callback_list_fire_done(&surface->current_release_callbacks, 0);
 }
 
-static void wayland_surface_clear_pending_buffer(Wayland_Surface_State *state) {
-    if (state->has_buffer_destroy_listener) {
-        wl_list_remove(&state->buffer_destroy_listener.link);
-        state->has_buffer_destroy_listener = false;
+void wayland_surface_send_preferred_buffer_properties(Wayland_Surface *surface, Output *output) {
+#ifdef WL_SURFACE_PREFERRED_BUFFER_SCALE_SINCE_VERSION
+    if (surface == NULL || surface->resource == NULL || output == NULL) return;
+
+    uint32_t version = wl_resource_get_version(surface->resource);
+
+    if (version < WL_SURFACE_PREFERRED_BUFFER_SCALE_SINCE_VERSION) return;
+
+    int preferred_scale       = MAX(1, (int)(output->scale + 0.5f));
+    u32 preferred_transform   = WL_OUTPUT_TRANSFORM_NORMAL;
+
+    if (surface->last_preferred_buffer_scale != preferred_scale) {
+        surface->last_preferred_buffer_scale = preferred_scale;
+        wl_surface_send_preferred_buffer_scale(surface->resource, preferred_scale);
     }
 
-    state->buffer_resource = NULL;
+    if (surface->last_preferred_buffer_transform != preferred_transform) {
+        surface->last_preferred_buffer_transform = preferred_transform;
+        wl_surface_send_preferred_buffer_transform(surface->resource, preferred_transform);
+    }
+#else
+    UNUSED(surface);
+    UNUSED(output);
+#endif
+}
+
+static void wayland_surface_update_entered_output(Wayland_Surface *surface, Output *output) {
+    if (surface == NULL) return;
+
+    if (surface->entered_output == output) return;
+
+    if (surface->entered_output != NULL) {
+        wayland_output_send_surface_leave(surface, surface->entered_output);
+        surface->entered_output = NULL;
+    }
+
+    if (output != NULL) {
+        surface->entered_output = output;
+        wayland_output_send_surface_enter(surface, output);
+        wayland_surface_send_preferred_buffer_properties(surface, output);
+    }
+}
+
+static bool wayland_surface_is_effectively_synchronized(Wayland_Surface *surface) {
+    Wayland_Surface *current = surface;
+    int depth                = 0;
+
+    while (current != NULL && current->subsurface_data != NULL && depth < 64) {
+        if (current->subsurface_data->synchronized) {
+            return true;
+        }
+
+        current = current->subsurface_data->parent;
+        depth += 1;
+    }
+
+    return false;
+}
+
+static void wayland_surface_detach_child_subsurfaces(struct wl_list *list) {
+    Wayland_Subsurface *subsurface = NULL;
+    Wayland_Subsurface *temporary_subsurface = NULL;
+
+    wl_list_for_each_safe(subsurface, temporary_subsurface, list, link) {
+        wl_list_remove(&subsurface->link);
+        wl_list_init(&subsurface->link);
+        wl_list_remove(&subsurface->pending_link);
+        wl_list_init(&subsurface->pending_link);
+        subsurface->parent = NULL;
+    }
+}
+
+static void wayland_surface_apply_state(Wayland_Surface *surface, Wayland_Surface_State *state);
+
+static void wayland_surface_sync_subsurface_list(struct wl_list *active_list, struct wl_list *pending_list) {
+    wl_list_init(active_list);
+
+    Wayland_Subsurface *subsurface = NULL;
+
+    wl_list_for_each(subsurface, pending_list, pending_link) {
+        wl_list_remove(&subsurface->link);
+        wl_list_insert(active_list->prev, &subsurface->link);
+        subsurface->position_x   = subsurface->pending_position_x;
+        subsurface->position_y   = subsurface->pending_position_y;
+        subsurface->above_parent = subsurface->pending_above_parent;
+    }
+}
+
+static void wayland_surface_apply_cached_children(Wayland_Surface *parent, struct wl_list *active_list) {
+    Wayland_Subsurface *subsurface = NULL;
+
+    wl_list_for_each(subsurface, active_list, link) {
+        if (subsurface->parent != parent || subsurface->surface == NULL) continue;
+
+        if (subsurface->has_cached_state) {
+            subsurface->has_cached_state = false;
+            wayland_surface_apply_state(subsurface->surface, &subsurface->cached);
+        }
+    }
+}
+
+static void wayland_surface_apply_state(Wayland_Surface *surface, Wayland_Surface_State *state) {
+    if (surface == NULL || state == NULL) return;
+
+    bool attaching_non_null_buffer = state->has_new_buffer && state->buffer_resource != NULL;
+
+#ifdef WL_SURFACE_GET_RELEASE_SINCE_VERSION
+    if (!wl_list_empty(&state->release_callbacks) && !attaching_non_null_buffer) {
+        wl_resource_post_error(surface->resource, WL_SURFACE_ERROR_NO_BUFFER, "get_release requires a non-null buffer");
+        wayland_callback_list_destroy(&state->release_callbacks);
+        return;
+    }
+#endif
+
+    if (surface->xdg_surface != NULL) {
+        if (!wayland_xdg_surface_validate_commit(surface->xdg_surface, attaching_non_null_buffer)) {
+            return;
+        }
+    }
+
+    if (state->has_buffer_scale) {
+        surface->buffer_scale   = state->buffer_scale;
+        state->has_buffer_scale = false;
+    }
+
+    if (state->has_buffer_transform) {
+        surface->buffer_transform   = state->buffer_transform;
+        state->has_buffer_transform = false;
+    }
+
+    if (state->has_offset) {
+        surface->buffer_offset_x += state->buffer_x;
+        surface->buffer_offset_y += state->buffer_y;
+        state->buffer_x           = 0;
+        state->buffer_y           = 0;
+        state->has_offset         = false;
+    }
+
+    if (state->has_input_region_update) {
+        surface->has_input_region      = state->has_input_region;
+        surface->input_region          = state->input_region;
+        state->has_input_region_update = false;
+    }
+
+    if (state->has_opaque_region_update) {
+        surface->has_opaque_region      = state->has_opaque_region;
+        surface->opaque_region          = state->opaque_region;
+        state->has_opaque_region_update = false;
+    }
+
+    if (state->has_new_buffer) {
+        struct wl_resource *buffer_resource = state->buffer_resource;
+        wayland_surface_state_clear_buffer(state);
+        state->has_new_buffer = false;
+
+        if (buffer_resource == NULL) {
+            wayland_surface_release_current_buffer(surface);
+            renderer_destroy_texture(&surface->texture);
+            surface->width           = 0;
+            surface->height          = 0;
+            surface->buffer_offset_x = 0;
+            surface->buffer_offset_y = 0;
+            surface->mapped          = false;
+        } else {
+            int scale = MAX(1, surface->buffer_scale);
+            struct wl_shm_buffer *shm_buffer = wl_shm_buffer_get(buffer_resource);
+
+            if (shm_buffer != NULL) {
+                int buffer_width  = wl_shm_buffer_get_width(shm_buffer);
+                int buffer_height = wl_shm_buffer_get_height(shm_buffer);
+
+                if (surface->resource != NULL && ((buffer_width % scale) != 0 || (buffer_height % scale) != 0)) {
+                    wl_resource_post_error(surface->resource, WL_SURFACE_ERROR_INVALID_SIZE, "buffer size is not divisible by buffer_scale");
+                    return;
+                }
+
+                wayland_surface_release_current_buffer(surface);
+
+                wl_shm_buffer_begin_access(shm_buffer);
+                int buffer_stride  = wl_shm_buffer_get_stride(shm_buffer);
+                u32 buffer_format  = wl_shm_buffer_get_format(shm_buffer);
+                const void *pixels = wl_shm_buffer_get_data(shm_buffer);
+
+                bool uploaded = renderer_upload_shm_texture(&surface->texture, pixels, buffer_width, buffer_height, buffer_stride, buffer_format);
+                wl_shm_buffer_end_access(shm_buffer);
+
+                wl_buffer_send_release(buffer_resource);
+                wayland_callback_list_fire_done(&state->release_callbacks, 0);
+
+                if (uploaded) {
+                    int logical_width  = MAX(1, buffer_width / scale);
+                    int logical_height = MAX(1, buffer_height / scale);
+
+                    if (wayland_buffer_transform_swaps_dimensions(surface->buffer_transform)) {
+                        int temporary  = logical_width;
+                        logical_width  = logical_height;
+                        logical_height = temporary;
+                    }
+
+                    surface->width  = logical_width;
+                    surface->height = logical_height;
+                    surface->mapped = true;
+                }
+            } else {
+                Wayland_Dmabuf_Buffer *dmabuf_buffer = wayland_dmabuf_buffer_from_resource(buffer_resource);
+
+                if (dmabuf_buffer != NULL) {
+                    if (surface->resource != NULL && ((dmabuf_buffer->width % scale) != 0 || (dmabuf_buffer->height % scale) != 0)) {
+                        wl_resource_post_error(surface->resource, WL_SURFACE_ERROR_INVALID_SIZE, "dmabuf size is not divisible by buffer_scale");
+                        return;
+                    }
+
+                    Renderer_Texture next_texture = { 0 };
+                    bool imported = renderer_import_dmabuf_texture(&next_texture, dmabuf_buffer);
+
+                    if (imported) {
+                        struct wl_resource *previous_buffer = surface->current_buffer_resource;
+                        bool previous_was_dmabuf            = surface->current_buffer_is_dmabuf;
+
+                        if (surface->has_current_buffer_destroy_listener) {
+                            wl_list_remove(&surface->current_buffer_destroy_listener.link);
+                            surface->has_current_buffer_destroy_listener = false;
+                        }
+
+                        wayland_callback_list_fire_done(&surface->current_release_callbacks, 0);
+
+                        if (!wl_list_empty(&state->release_callbacks)) {
+                            wl_list_insert_list(surface->current_release_callbacks.prev, &state->release_callbacks);
+                            wl_list_init(&state->release_callbacks);
+                        }
+
+                        renderer_destroy_texture(&surface->texture);
+                        surface->texture                  = next_texture;
+                        surface->current_buffer_resource  = buffer_resource;
+                        surface->current_buffer_is_dmabuf = true;
+
+                        surface->current_buffer_destroy_listener.notify = wayland_current_buffer_destroy_listener;
+                        wl_resource_add_destroy_listener(buffer_resource, &surface->current_buffer_destroy_listener);
+                        surface->has_current_buffer_destroy_listener = true;
+
+                        if (previous_buffer != NULL && previous_buffer != buffer_resource && previous_was_dmabuf) {
+                            wl_buffer_send_release(previous_buffer);
+                        }
+
+                        int logical_width  = MAX(1, dmabuf_buffer->width / scale);
+                        int logical_height = MAX(1, dmabuf_buffer->height / scale);
+
+                        if (wayland_buffer_transform_swaps_dimensions(surface->buffer_transform)) {
+                            int temporary  = logical_width;
+                            logical_width  = logical_height;
+                            logical_height = temporary;
+                        }
+
+                        surface->width  = logical_width;
+                        surface->height = logical_height;
+                        surface->mapped = true;
+                    } else {
+                        wl_buffer_send_release(buffer_resource);
+                        wayland_callback_list_fire_done(&state->release_callbacks, 0);
+                    }
+                } else {
+                    wl_buffer_send_release(buffer_resource);
+                    wayland_callback_list_fire_done(&state->release_callbacks, 0);
+                }
+            }
+        }
+    }
+
+    state->has_damage = false;
+
+    if (!wl_list_empty(&state->frame_callbacks)) {
+        wl_list_insert_list(surface->active_frame_callbacks.prev, &state->frame_callbacks);
+        wl_list_init(&state->frame_callbacks);
+    }
+
+    if (surface->mapped) {
+        wayland_surface_update_entered_output(surface, backend_get_primary_output());
+    } else {
+        wayland_surface_update_entered_output(surface, NULL);
+    }
+
+    wayland_surface_sync_subsurface_list(&surface->subsurfaces_below, &surface->pending_subsurfaces_below);
+    wayland_surface_sync_subsurface_list(&surface->subsurfaces_above, &surface->pending_subsurfaces_above);
+    wayland_surface_apply_cached_children(surface, &surface->subsurfaces_below);
+    wayland_surface_apply_cached_children(surface, &surface->subsurfaces_above);
+
+    if (surface->xdg_surface != NULL) {
+        wayland_xdg_surface_handle_commit(surface->xdg_surface);
+    }
+
+    backend_schedule_all_outputs();
 }
 
 static void wayland_surface_destroy_handler(struct wl_resource *resource) {
@@ -64,9 +608,20 @@ static void wayland_surface_destroy_handler(struct wl_resource *resource) {
     if (surface == NULL) return;
 
     wayland_seat_clear_surface_focus(surface);
+    wayland_seat_clear_surface_touch_focus(surface);
+    wayland_seat_cancel_drag_for_surface(surface);
+
+    if (surface->entered_output != NULL) {
+        wayland_output_send_surface_leave(surface, surface->entered_output);
+        surface->entered_output = NULL;
+    }
 
     if (wayland_state->cursor_surface == surface) {
         wayland_state->cursor_surface = NULL;
+    }
+
+    if (wayland_state->drag_icon == surface) {
+        wayland_state->drag_icon = NULL;
     }
 
     if (surface->xdg_surface != NULL) {
@@ -74,41 +629,20 @@ static void wayland_surface_destroy_handler(struct wl_resource *resource) {
     }
 
     if (surface->subsurface_data != NULL) {
-        surface->subsurface_data->surface = NULL;
-        surface->subsurface_data          = NULL;
+        wayland_surface_state_reset(&surface->subsurface_data->cached);
+        surface->subsurface_data->has_cached_state = false;
+        surface->subsurface_data->surface          = NULL;
+        surface->subsurface_data                   = NULL;
     }
 
-    Wayland_Subsurface *subsurface = NULL;
-    Wayland_Subsurface *temporary_subsurface = NULL;
+    wayland_surface_detach_child_subsurfaces(&surface->subsurfaces_below);
+    wayland_surface_detach_child_subsurfaces(&surface->subsurfaces_above);
 
-    wl_list_for_each_safe(subsurface, temporary_subsurface, &surface->subsurfaces, link) {
-        wl_list_remove(&subsurface->link);
-        wl_list_init(&subsurface->link);
-        subsurface->parent = NULL;
-    }
+    wayland_surface_state_reset(&surface->pending);
+    wayland_callback_list_destroy(&surface->pending_frame_callbacks);
+    wayland_callback_list_destroy(&surface->active_frame_callbacks);
+    wayland_callback_list_destroy(&surface->current_release_callbacks);
 
-    Wayland_Frame_Callback *callback = NULL;
-    Wayland_Frame_Callback *temporary_callback = NULL;
-
-    wl_list_for_each_safe(callback, temporary_callback, &surface->pending.frame_callbacks, link) {
-        wl_resource_set_user_data(callback->resource, NULL);
-        wl_list_remove(&callback->link);
-        memory_free(default_allocator, callback);
-    }
-
-    wl_list_for_each_safe(callback, temporary_callback, &surface->pending_frame_callbacks, link) {
-        wl_resource_set_user_data(callback->resource, NULL);
-        wl_list_remove(&callback->link);
-        memory_free(default_allocator, callback);
-    }
-
-    wl_list_for_each_safe(callback, temporary_callback, &surface->active_frame_callbacks, link) {
-        wl_resource_set_user_data(callback->resource, NULL);
-        wl_list_remove(&callback->link);
-        memory_free(default_allocator, callback);
-    }
-
-    wayland_surface_clear_pending_buffer(&surface->pending);
     wayland_surface_release_current_buffer(surface);
     renderer_destroy_texture(&surface->texture);
 
@@ -124,17 +658,28 @@ static void wayland_surface_destroy_request(struct wl_client *client, struct wl_
 static void wayland_surface_attach_request(struct wl_client *client, struct wl_resource *resource, struct wl_resource *buffer_resource, int32_t x, int32_t y) {
     UNUSED(client);
 
+    uint32_t version = wl_resource_get_version(resource);
+
+    if (version >= WL_SURFACE_OFFSET_SINCE_VERSION && (x != 0 || y != 0)) {
+        wl_resource_post_error(resource, WL_SURFACE_ERROR_INVALID_OFFSET, "non-zero offset in wl_surface.attach is invalid on version 5+");
+        return;
+    }
+
     Wayland_Surface *surface = wl_resource_get_user_data(resource);
 
-    wayland_surface_clear_pending_buffer(&surface->pending);
+    wayland_surface_state_clear_buffer(&surface->pending);
 
     surface->pending.buffer_resource = buffer_resource;
-    surface->pending.buffer_x        = x;
-    surface->pending.buffer_y        = y;
     surface->pending.has_new_buffer  = true;
 
+    if (version < WL_SURFACE_OFFSET_SINCE_VERSION && (x != 0 || y != 0)) {
+        surface->pending.buffer_x   = x;
+        surface->pending.buffer_y   = y;
+        surface->pending.has_offset = true;
+    }
+
     if (buffer_resource != NULL) {
-        surface->pending.buffer_destroy_listener.notify = wayland_pending_buffer_destroy_listener;
+        surface->pending.buffer_destroy_listener.notify = wayland_state_buffer_destroy_listener;
         wl_resource_add_destroy_listener(buffer_resource, &surface->pending.buffer_destroy_listener);
         surface->pending.has_buffer_destroy_listener = true;
     }
@@ -147,12 +692,12 @@ static void wayland_surface_damage_request(struct wl_client *client, struct wl_r
     UNUSED(width);
     UNUSED(height);
 
-    Wayland_Surface *surface = wl_resource_get_user_data(resource);
+    Wayland_Surface *surface    = wl_resource_get_user_data(resource);
     surface->pending.has_damage = true;
 }
 
 static void wayland_surface_frame_request(struct wl_client *client, struct wl_resource *resource, uint32_t callback_id) {
-    Wayland_Surface *surface            = wl_resource_get_user_data(resource);
+    Wayland_Surface *surface              = wl_resource_get_user_data(resource);
     struct wl_resource *callback_resource = wl_resource_create(client, &wl_callback_interface, 1, callback_id);
 
     if (callback_resource == NULL) {
@@ -169,14 +714,34 @@ static void wayland_surface_frame_request(struct wl_client *client, struct wl_re
 
 static void wayland_surface_set_opaque_region_request(struct wl_client *client, struct wl_resource *resource, struct wl_resource *region_resource) {
     UNUSED(client);
-    UNUSED(resource);
-    UNUSED(region_resource);
+
+    Wayland_Surface *surface                  = wl_resource_get_user_data(resource);
+    surface->pending.has_opaque_region_update = true;
+
+    if (region_resource == NULL) {
+        surface->pending.has_opaque_region = false;
+        memset(&surface->pending.opaque_region, 0, sizeof(surface->pending.opaque_region));
+    } else {
+        Wayland_Region *region             = wl_resource_get_user_data(region_resource);
+        surface->pending.has_opaque_region = true;
+        surface->pending.opaque_region     = region->data;
+    }
 }
 
 static void wayland_surface_set_input_region_request(struct wl_client *client, struct wl_resource *resource, struct wl_resource *region_resource) {
     UNUSED(client);
-    UNUSED(resource);
-    UNUSED(region_resource);
+
+    Wayland_Surface *surface                 = wl_resource_get_user_data(resource);
+    surface->pending.has_input_region_update = true;
+
+    if (region_resource == NULL) {
+        surface->pending.has_input_region = false;
+        memset(&surface->pending.input_region, 0, sizeof(surface->pending.input_region));
+    } else {
+        Wayland_Region *region            = wl_resource_get_user_data(region_resource);
+        surface->pending.has_input_region = true;
+        surface->pending.input_region     = region->data;
+    }
 }
 
 static void wayland_surface_commit_request(struct wl_client *client, struct wl_resource *resource) {
@@ -184,129 +749,40 @@ static void wayland_surface_commit_request(struct wl_client *client, struct wl_r
 
     Wayland_Surface *surface = wl_resource_get_user_data(resource);
 
-    if (surface->xdg_surface != NULL) {
-        bool attaching_non_null_buffer = surface->pending.has_new_buffer && surface->pending.buffer_resource != NULL;
-
-        if (!wayland_xdg_surface_validate_commit(surface->xdg_surface, attaching_non_null_buffer)) {
-            return;
-        }
+    if (surface->subsurface_data != NULL && wayland_surface_is_effectively_synchronized(surface)) {
+        Wayland_Subsurface *subsurface = surface->subsurface_data;
+        wayland_surface_state_merge_into(&subsurface->cached, &surface->pending);
+        subsurface->has_cached_state = true;
+        return;
     }
 
-    if (surface->pending.buffer_scale > 0) {
-        surface->buffer_scale = surface->pending.buffer_scale;
-    }
-
-    if (surface->pending.has_new_buffer) {
-        struct wl_resource *buffer_resource = surface->pending.buffer_resource;
-        wayland_surface_clear_pending_buffer(&surface->pending);
-        surface->pending.has_new_buffer = false;
-
-        if (buffer_resource == NULL) {
-            wayland_surface_release_current_buffer(surface);
-            renderer_destroy_texture(&surface->texture);
-            surface->width  = 0;
-            surface->height = 0;
-            surface->mapped = false;
-        } else {
-            struct wl_shm_buffer *shm_buffer = wl_shm_buffer_get(buffer_resource);
-
-            if (shm_buffer != NULL) {
-                wayland_surface_release_current_buffer(surface);
-
-                wl_shm_buffer_begin_access(shm_buffer);
-                int buffer_width  = wl_shm_buffer_get_width(shm_buffer);
-                int buffer_height = wl_shm_buffer_get_height(shm_buffer);
-                int buffer_stride = wl_shm_buffer_get_stride(shm_buffer);
-                u32 buffer_format = wl_shm_buffer_get_format(shm_buffer);
-                const void *pixels = wl_shm_buffer_get_data(shm_buffer);
-
-                bool uploaded = renderer_upload_shm_texture(&surface->texture, pixels, buffer_width, buffer_height, buffer_stride, buffer_format);
-                wl_shm_buffer_end_access(shm_buffer);
-
-                wl_buffer_send_release(buffer_resource);
-
-                if (uploaded) {
-                    int scale       = MAX(1, surface->buffer_scale);
-                    surface->width  = MAX(1, buffer_width / scale);
-                    surface->height = MAX(1, buffer_height / scale);
-                    surface->mapped = true;
-                }
-            } else {
-                Wayland_Dmabuf_Buffer *dmabuf_buffer = wayland_dmabuf_buffer_from_resource(buffer_resource);
-
-                if (dmabuf_buffer != NULL) {
-                    Renderer_Texture next_texture = { 0 };
-                    bool imported = renderer_import_dmabuf_texture(&next_texture, dmabuf_buffer);
-
-                    if (imported) {
-                        struct wl_resource *previous_buffer = surface->current_buffer_resource;
-                        bool previous_was_dmabuf            = surface->current_buffer_is_dmabuf;
-
-                        if (surface->has_current_buffer_destroy_listener) {
-                            wl_list_remove(&surface->current_buffer_destroy_listener.link);
-                            surface->has_current_buffer_destroy_listener = false;
-                        }
-
-                        renderer_destroy_texture(&surface->texture);
-                        surface->texture                  = next_texture;
-                        surface->current_buffer_resource  = buffer_resource;
-                        surface->current_buffer_is_dmabuf = true;
-
-                        surface->current_buffer_destroy_listener.notify = wayland_current_buffer_destroy_listener;
-                        wl_resource_add_destroy_listener(buffer_resource, &surface->current_buffer_destroy_listener);
-                        surface->has_current_buffer_destroy_listener = true;
-
-                        if (previous_buffer != NULL && previous_buffer != buffer_resource && previous_was_dmabuf) {
-                            wl_buffer_send_release(previous_buffer);
-                        }
-
-                        int scale       = MAX(1, surface->buffer_scale);
-                        surface->width  = MAX(1, dmabuf_buffer->width / scale);
-                        surface->height = MAX(1, dmabuf_buffer->height / scale);
-                        surface->mapped = true;
-                    } else {
-                        wl_buffer_send_release(buffer_resource);
-                    }
-                } else {
-                    wl_buffer_send_release(buffer_resource);
-                }
-            }
-        }
-    }
-
-    surface->pending.has_damage = false;
-
-    if (!wl_list_empty(&surface->pending.frame_callbacks)) {
-        wl_list_insert_list(surface->active_frame_callbacks.prev, &surface->pending.frame_callbacks);
-        wl_list_init(&surface->pending.frame_callbacks);
-    }
-
-    Wayland_Subsurface *subsurface = NULL;
-
-    wl_list_for_each(subsurface, &surface->subsurfaces, link) {
-        subsurface->position_x = subsurface->pending_position_x;
-        subsurface->position_y = subsurface->pending_position_y;
-    }
-
-    if (surface->xdg_surface != NULL) {
-        wayland_xdg_surface_handle_commit(surface->xdg_surface);
-    }
-
-    backend_schedule_all_outputs();
+    wayland_surface_apply_state(surface, &surface->pending);
 }
 
 static void wayland_surface_set_buffer_transform_request(struct wl_client *client, struct wl_resource *resource, int32_t transform) {
     UNUSED(client);
 
-    Wayland_Surface *surface = wl_resource_get_user_data(resource);
-    surface->pending.buffer_transform = (u32)transform;
+    if (transform < WL_OUTPUT_TRANSFORM_NORMAL || transform > WL_OUTPUT_TRANSFORM_FLIPPED_270) {
+        wl_resource_post_error(resource, WL_SURFACE_ERROR_INVALID_TRANSFORM, "invalid buffer transform");
+        return;
+    }
+
+    Wayland_Surface *surface              = wl_resource_get_user_data(resource);
+    surface->pending.buffer_transform     = (u32)transform;
+    surface->pending.has_buffer_transform = true;
 }
 
 static void wayland_surface_set_buffer_scale_request(struct wl_client *client, struct wl_resource *resource, int32_t scale) {
     UNUSED(client);
 
-    Wayland_Surface *surface = wl_resource_get_user_data(resource);
-    surface->pending.buffer_scale = MAX(1, scale);
+    if (scale <= 0) {
+        wl_resource_post_error(resource, WL_SURFACE_ERROR_INVALID_SCALE, "buffer scale must be positive");
+        return;
+    }
+
+    Wayland_Surface *surface          = wl_resource_get_user_data(resource);
+    surface->pending.buffer_scale     = scale;
+    surface->pending.has_buffer_scale = true;
 }
 
 static void wayland_surface_damage_buffer_request(struct wl_client *client, struct wl_resource *resource, int32_t x, int32_t y, int32_t width, int32_t height) {
@@ -316,17 +792,36 @@ static void wayland_surface_damage_buffer_request(struct wl_client *client, stru
     UNUSED(width);
     UNUSED(height);
 
-    Wayland_Surface *surface = wl_resource_get_user_data(resource);
+    Wayland_Surface *surface    = wl_resource_get_user_data(resource);
     surface->pending.has_damage = true;
 }
 
 static void wayland_surface_offset_request(struct wl_client *client, struct wl_resource *resource, int32_t x, int32_t y) {
     UNUSED(client);
 
-    Wayland_Surface *surface = wl_resource_get_user_data(resource);
-    surface->pending.buffer_x = x;
-    surface->pending.buffer_y = y;
+    Wayland_Surface *surface    = wl_resource_get_user_data(resource);
+    surface->pending.buffer_x   = x;
+    surface->pending.buffer_y   = y;
+    surface->pending.has_offset = true;
 }
+
+#ifdef WL_SURFACE_GET_RELEASE_SINCE_VERSION
+static void wayland_surface_get_release_request(struct wl_client *client, struct wl_resource *resource, uint32_t callback_id) {
+    Wayland_Surface *surface              = wl_resource_get_user_data(resource);
+    struct wl_resource *callback_resource = wl_resource_create(client, &wl_callback_interface, 1, callback_id);
+
+    if (callback_resource == NULL) {
+        wl_resource_post_no_memory(resource);
+        return;
+    }
+
+    Wayland_Frame_Callback *callback = memory_allocate(default_allocator, sizeof(Wayland_Frame_Callback));
+    callback->resource               = callback_resource;
+
+    wl_list_insert(surface->pending.release_callbacks.prev, &callback->link);
+    wl_resource_set_implementation(callback_resource, NULL, callback, wayland_frame_callback_destroy_handler);
+}
+#endif
 
 static const struct wl_surface_interface wayland_surface_implementation = {
     .destroy              = wayland_surface_destroy_request,
@@ -340,6 +835,9 @@ static const struct wl_surface_interface wayland_surface_implementation = {
     .set_buffer_scale     = wayland_surface_set_buffer_scale_request,
     .damage_buffer        = wayland_surface_damage_buffer_request,
     .offset               = wayland_surface_offset_request,
+#ifdef WL_SURFACE_GET_RELEASE_SINCE_VERSION
+    .get_release          = wayland_surface_get_release_request,
+#endif
 };
 
 static void wayland_region_destroy_handler(struct wl_resource *resource) {
@@ -359,27 +857,14 @@ static void wayland_region_add_request(struct wl_client *client, struct wl_resou
     UNUSED(client);
 
     Wayland_Region *region = wl_resource_get_user_data(resource);
-
-    if (!region->has_bounds) {
-        region->bounds = (Rectangle_Integer) { x, y, width, height };
-        region->has_bounds = true;
-    } else {
-        int left   = MIN(region->bounds.x, x);
-        int top    = MIN(region->bounds.y, y);
-        int right  = MAX(region->bounds.x + region->bounds.width, x + width);
-        int bottom = MAX(region->bounds.y + region->bounds.height, y + height);
-
-        region->bounds = (Rectangle_Integer) { left, top, right - left, bottom - top };
-    }
+    wayland_region_add_rectangle(&region->data, (Rectangle_Integer) { x, y, width, height });
 }
 
 static void wayland_region_subtract_request(struct wl_client *client, struct wl_resource *resource, int32_t x, int32_t y, int32_t width, int32_t height) {
     UNUSED(client);
-    UNUSED(resource);
-    UNUSED(x);
-    UNUSED(y);
-    UNUSED(width);
-    UNUSED(height);
+
+    Wayland_Region *region = wl_resource_get_user_data(resource);
+    wayland_region_subtract_rectangle(&region->data, (Rectangle_Integer) { x, y, width, height });
 }
 
 static const struct wl_region_interface wayland_region_implementation = {
@@ -389,7 +874,7 @@ static const struct wl_region_interface wayland_region_implementation = {
 };
 
 static void wayland_compositor_create_surface_request(struct wl_client *client, struct wl_resource *resource, uint32_t surface_id) {
-    uint32_t version                    = wl_resource_get_version(resource);
+    uint32_t version                     = wl_resource_get_version(resource);
     struct wl_resource *surface_resource = wl_resource_create(client, &wl_surface_interface, version, surface_id);
 
     if (surface_resource == NULL) {
@@ -397,22 +882,28 @@ static void wayland_compositor_create_surface_request(struct wl_client *client, 
         return;
     }
 
-    Wayland_Surface *surface = memory_allocate(default_allocator, sizeof(Wayland_Surface));
-    surface->resource        = surface_resource;
-    surface->buffer_scale    = 1;
-    surface->pending.buffer_scale = 1;
+    Wayland_Surface *surface                 = memory_allocate(default_allocator, sizeof(Wayland_Surface));
+    surface->resource                        = surface_resource;
+    surface->buffer_scale                    = 1;
+    surface->buffer_transform                = WL_OUTPUT_TRANSFORM_NORMAL;
+    surface->last_preferred_buffer_scale     = 1;
+    surface->last_preferred_buffer_transform = WL_OUTPUT_TRANSFORM_NORMAL;
 
-    wl_list_init(&surface->pending.frame_callbacks);
+    wayland_surface_state_initialize(&surface->pending);
     wl_list_init(&surface->pending_frame_callbacks);
     wl_list_init(&surface->active_frame_callbacks);
-    wl_list_init(&surface->subsurfaces);
+    wl_list_init(&surface->current_release_callbacks);
+    wl_list_init(&surface->subsurfaces_below);
+    wl_list_init(&surface->subsurfaces_above);
+    wl_list_init(&surface->pending_subsurfaces_below);
+    wl_list_init(&surface->pending_subsurfaces_above);
     wl_list_insert(&wayland_state->surfaces, &surface->link);
 
     wl_resource_set_implementation(surface_resource, &wayland_surface_implementation, surface, wayland_surface_destroy_handler);
 }
 
 static void wayland_compositor_create_region_request(struct wl_client *client, struct wl_resource *resource, uint32_t region_id) {
-    uint32_t version                   = wl_resource_get_version(resource);
+    uint32_t version                    = wl_resource_get_version(resource);
     struct wl_resource *region_resource = wl_resource_create(client, &wl_region_interface, version, region_id);
 
     if (region_resource == NULL) {
@@ -426,15 +917,35 @@ static void wayland_compositor_create_region_request(struct wl_client *client, s
     wl_resource_set_implementation(region_resource, &wayland_region_implementation, region, wayland_region_destroy_handler);
 }
 
+#ifdef WL_COMPOSITOR_RELEASE_SINCE_VERSION
+static void wayland_compositor_release_request(struct wl_client *client, struct wl_resource *resource) {
+    UNUSED(client);
+    wl_resource_destroy(resource);
+}
+#endif
+
 static const struct wl_compositor_interface wayland_compositor_implementation = {
     .create_surface = wayland_compositor_create_surface_request,
     .create_region  = wayland_compositor_create_region_request,
+#ifdef WL_COMPOSITOR_RELEASE_SINCE_VERSION
+    .release        = wayland_compositor_release_request,
+#endif
 };
+
+static uint32_t wayland_compositor_supported_version(void) {
+#ifdef WL_COMPOSITOR_RELEASE_SINCE_VERSION
+    return 7U;
+#elif defined(WL_SURFACE_PREFERRED_BUFFER_SCALE_SINCE_VERSION)
+    return 6U;
+#else
+    return 5U;
+#endif
+}
 
 static void wayland_compositor_bind(struct wl_client *client, void *data, uint32_t version, uint32_t id) {
     UNUSED(data);
 
-    uint32_t bound_version       = MIN(version, 5U);
+    uint32_t bound_version       = MIN(version, wayland_compositor_supported_version());
     struct wl_resource *resource = wl_resource_create(client, &wl_compositor_interface, bound_version, id);
 
     if (resource == NULL) {
@@ -450,11 +961,19 @@ static void wayland_subsurface_destroy_handler(struct wl_resource *resource) {
 
     if (subsurface == NULL) return;
 
+    wayland_surface_state_reset(&subsurface->cached);
+    subsurface->has_cached_state = false;
+
     if (subsurface->surface != NULL) {
+        if (subsurface->surface->role == WAYLAND_SURFACE_ROLE_SUBSURFACE) {
+            subsurface->surface->role = WAYLAND_SURFACE_ROLE_NONE;
+        }
+
         subsurface->surface->subsurface_data = NULL;
     }
 
     wl_list_remove(&subsurface->link);
+    wl_list_remove(&subsurface->pending_link);
     memory_free(default_allocator, subsurface);
 }
 
@@ -473,26 +992,66 @@ static void wayland_subsurface_set_position_request(struct wl_client *client, st
 
 static void wayland_subsurface_place_above_request(struct wl_client *client, struct wl_resource *resource, struct wl_resource *sibling_resource) {
     UNUSED(client);
-    UNUSED(sibling_resource);
 
     Wayland_Subsurface *subsurface = wl_resource_get_user_data(resource);
+    Wayland_Surface *sibling       = (sibling_resource != NULL) ? wl_resource_get_user_data(sibling_resource) : NULL;
 
-    if (subsurface->parent == NULL) return;
+    if (subsurface->parent == NULL || sibling == NULL) {
+        wl_resource_post_error(resource, WL_SUBSURFACE_ERROR_BAD_SURFACE, "invalid subsurface sibling");
+        return;
+    }
 
-    wl_list_remove(&subsurface->link);
-    wl_list_insert(subsurface->parent->subsurfaces.prev, &subsurface->link);
+    if (sibling == subsurface->surface) return;
+
+    if (sibling == subsurface->parent) {
+        wl_list_remove(&subsurface->pending_link);
+        wl_list_insert(&subsurface->parent->pending_subsurfaces_above, &subsurface->pending_link);
+        subsurface->pending_above_parent = true;
+        return;
+    }
+
+    Wayland_Subsurface *sibling_subsurface = sibling->subsurface_data;
+
+    if (sibling_subsurface == NULL || sibling_subsurface->parent != subsurface->parent) {
+        wl_resource_post_error(resource, WL_SUBSURFACE_ERROR_BAD_SURFACE, "sibling surface does not share parent");
+        return;
+    }
+
+    wl_list_remove(&subsurface->pending_link);
+    wl_list_insert(&sibling_subsurface->pending_link, &subsurface->pending_link);
+    subsurface->pending_above_parent = sibling_subsurface->pending_above_parent;
 }
 
 static void wayland_subsurface_place_below_request(struct wl_client *client, struct wl_resource *resource, struct wl_resource *sibling_resource) {
     UNUSED(client);
-    UNUSED(sibling_resource);
 
     Wayland_Subsurface *subsurface = wl_resource_get_user_data(resource);
+    Wayland_Surface *sibling       = (sibling_resource != NULL) ? wl_resource_get_user_data(sibling_resource) : NULL;
 
-    if (subsurface->parent == NULL) return;
+    if (subsurface->parent == NULL || sibling == NULL) {
+        wl_resource_post_error(resource, WL_SUBSURFACE_ERROR_BAD_SURFACE, "invalid subsurface sibling");
+        return;
+    }
 
-    wl_list_remove(&subsurface->link);
-    wl_list_insert(&subsurface->parent->subsurfaces, &subsurface->link);
+    if (sibling == subsurface->surface) return;
+
+    if (sibling == subsurface->parent) {
+        wl_list_remove(&subsurface->pending_link);
+        wl_list_insert(subsurface->parent->pending_subsurfaces_below.prev, &subsurface->pending_link);
+        subsurface->pending_above_parent = false;
+        return;
+    }
+
+    Wayland_Subsurface *sibling_subsurface = sibling->subsurface_data;
+
+    if (sibling_subsurface == NULL || sibling_subsurface->parent != subsurface->parent) {
+        wl_resource_post_error(resource, WL_SUBSURFACE_ERROR_BAD_SURFACE, "sibling surface does not share parent");
+        return;
+    }
+
+    wl_list_remove(&subsurface->pending_link);
+    wl_list_insert(sibling_subsurface->pending_link.prev, &subsurface->pending_link);
+    subsurface->pending_above_parent = sibling_subsurface->pending_above_parent;
 }
 
 static void wayland_subsurface_set_sync_request(struct wl_client *client, struct wl_resource *resource) {
@@ -507,6 +1066,12 @@ static void wayland_subsurface_set_desync_request(struct wl_client *client, stru
 
     Wayland_Subsurface *subsurface = wl_resource_get_user_data(resource);
     subsurface->synchronized       = false;
+
+    if (subsurface->surface != NULL && subsurface->has_cached_state &&
+        !wayland_surface_is_effectively_synchronized(subsurface->surface)) {
+        subsurface->has_cached_state = false;
+        wayland_surface_apply_state(subsurface->surface, &subsurface->cached);
+    }
 }
 
 static const struct wl_subsurface_interface wayland_subsurface_implementation = {
@@ -523,11 +1088,29 @@ static void wayland_subcompositor_destroy_request(struct wl_client *client, stru
     wl_resource_destroy(resource);
 }
 
+static bool wayland_surface_is_ancestor_of(Wayland_Surface *possible_ancestor, Wayland_Surface *surface) {
+    Wayland_Surface *current = surface;
+    int depth                = 0;
+
+    while (current != NULL && current->subsurface_data != NULL && depth < 64) {
+        if (current->subsurface_data->parent == possible_ancestor) {
+            return true;
+        }
+
+        current = current->subsurface_data->parent;
+        depth += 1;
+    }
+
+    return false;
+}
+
 static void wayland_subcompositor_get_subsurface_request(struct wl_client *client, struct wl_resource *resource, uint32_t subsurface_id, struct wl_resource *surface_resource, struct wl_resource *parent_resource) {
     Wayland_Surface *surface = wl_resource_get_user_data(surface_resource);
     Wayland_Surface *parent  = wl_resource_get_user_data(parent_resource);
 
-    if (surface == NULL || parent == NULL || surface == parent) {
+    if (surface == NULL || parent == NULL || surface == parent ||
+        surface->role != WAYLAND_SURFACE_ROLE_NONE || surface->xdg_surface != NULL ||
+        wayland_surface_is_ancestor_of(surface, parent)) {
         wl_resource_post_error(resource, WL_SUBCOMPOSITOR_ERROR_BAD_SURFACE, "invalid subsurface");
         return;
     }
@@ -539,16 +1122,20 @@ static void wayland_subcompositor_get_subsurface_request(struct wl_client *clien
         return;
     }
 
-    Wayland_Subsurface *subsurface = memory_allocate(default_allocator, sizeof(Wayland_Subsurface));
-    subsurface->resource           = subsurface_resource;
-    subsurface->surface            = surface;
-    subsurface->parent             = parent;
-    subsurface->synchronized       = true;
+    Wayland_Subsurface *subsurface   = memory_allocate(default_allocator, sizeof(Wayland_Subsurface));
+    subsurface->resource             = subsurface_resource;
+    subsurface->surface              = surface;
+    subsurface->parent               = parent;
+    subsurface->above_parent         = true;
+    subsurface->pending_above_parent = true;
+    subsurface->synchronized         = true;
+    wayland_surface_state_initialize(&subsurface->cached);
 
     surface->role            = WAYLAND_SURFACE_ROLE_SUBSURFACE;
     surface->subsurface_data = subsurface;
 
-    wl_list_insert(parent->subsurfaces.prev, &subsurface->link);
+    wl_list_insert(parent->subsurfaces_above.prev, &subsurface->link);
+    wl_list_insert(parent->pending_subsurfaces_above.prev, &subsurface->pending_link);
     wl_resource_set_implementation(subsurface_resource, &wayland_subsurface_implementation, subsurface, wayland_subsurface_destroy_handler);
 }
 
@@ -575,20 +1162,17 @@ void wayland_send_frame_callbacks(u32 time_milliseconds) {
     Wayland_Surface *surface = NULL;
 
     wl_list_for_each(surface, &wayland_state->surfaces, link) {
-        Wayland_Frame_Callback *callback = NULL;
-        Wayland_Frame_Callback *temporary_callback = NULL;
-
-        wl_list_for_each_safe(callback, temporary_callback, &surface->active_frame_callbacks, link) {
-            wl_callback_send_done(callback->resource, time_milliseconds);
-            wl_resource_destroy(callback->resource);
-        }
+        wayland_callback_list_fire_done(&surface->active_frame_callbacks, time_milliseconds);
     }
 }
 
 bool wayland_compositor_initialize(void) {
     wl_display_init_shm(wayland_state->display);
+    wl_display_add_shm_format(wayland_state->display, WL_SHM_FORMAT_ABGR8888);
+    wl_display_add_shm_format(wayland_state->display, WL_SHM_FORMAT_XBGR8888);
 
-    wayland_state->compositor_global    = wl_global_create(wayland_state->display, &wl_compositor_interface, 5, NULL, wayland_compositor_bind);
+    uint32_t compositor_version         = wayland_compositor_supported_version();
+    wayland_state->compositor_global    = wl_global_create(wayland_state->display, &wl_compositor_interface, compositor_version, NULL, wayland_compositor_bind);
     wayland_state->subcompositor_global = wl_global_create(wayland_state->display, &wl_subcompositor_interface, 1, NULL, wayland_subcompositor_bind);
 
     return wayland_state->compositor_global != NULL && wayland_state->subcompositor_global != NULL;
