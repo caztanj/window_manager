@@ -16,6 +16,7 @@
 #include "linux-drm-syncobj-v1-server-protocol.h"
 #include "ext-session-lock-v1-server-protocol.h"
 #include "single-pixel-buffer-v1-server-protocol.h"
+#include "content-type-v1-server-protocol.h"
 
 #define MAXIMUM_DMABUF_PLANES 4
 #define MAXIMUM_PENDING_XDG_CONFIGURES 64
@@ -117,6 +118,11 @@ typedef struct wayland_viewport {
     Wayland_Surface *surface;
 } Wayland_Viewport;
 
+typedef struct wayland_content_type {
+    struct wl_resource *resource;
+    Wayland_Surface *surface;
+} Wayland_Content_Type;
+
 typedef struct wayland_region_data {
     Rectangle_Integer rectangles[MAXIMUM_REGION_RECTANGLES];
     int rectangle_count;
@@ -156,6 +162,8 @@ typedef struct wayland_surface_state {
     bool has_viewport_destination;
     int viewport_destination_width;
     int viewport_destination_height;
+    bool has_content_type_update;
+    u32 content_type;
     Wayland_Drm_Syncobj_Timeline *acquire_timeline;
     u64 acquire_point;
     bool has_acquire_point;
@@ -192,6 +200,8 @@ struct wayland_surface {
     void *role_object;
     Wayland_Xdg_Surface *xdg_surface;
     Wayland_Viewport *viewport;
+    Wayland_Content_Type *content_type;
+    u32 current_content_type;
     Wayland_Drm_Syncobj_Surface *syncobj_surface;
     Wayland_Drm_Syncobj_Timeline *current_release_timeline;
     u64 current_release_point;
@@ -791,6 +801,7 @@ struct wayland_state {
     struct wl_global *drm_syncobj_manager_global;
     struct wl_global *session_lock_manager_global;
     struct wl_global *single_pixel_buffer_manager_global;
+    struct wl_global *content_type_manager_global;
     struct wl_global *seat_global;
     struct wl_global *data_device_manager_global;
 

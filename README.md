@@ -109,6 +109,7 @@ Protocols advertised by the compositor:
 | `linux-drm-syncobj-v1` | `wp_linux_drm_syncobj_manager_v1` | 1 | `wp_linux_drm_syncobj_timeline_v1`, `wp_linux_drm_syncobj_surface_v1` (explicit DMA-BUF acquire/release timelines, full error validation, handle deduplication & refcounting, EGL native fence acquire wait & release signaling) |
 | `ext-session-lock-v1` | `ext_session_lock_manager_v1` | 1 | `ext_session_lock_v1`, `ext_session_lock_surface_v1` (deferred `locked` until all outputs present, full error validation, multi-output resize/hot-remove, strict rendering/input/focus/clipboard isolation, abandoned-lock fallback and recovery) |
 | `single-pixel-buffer-v1` | `wp_single_pixel_buffer_manager_v1` | 1 | `create_u32_rgba_buffer` (1×1 premultiplied RGBA `wl_buffer` rendered directly as a solid rectangle with zero GPU texture allocation, full `wp_viewporter`/`buffer_scale`/`wl_buffer.release`/`get_release`/`ext-session-lock-v1` integration, syncobj rejection) |
+| `content-type-v1` | `wp_content_type_manager_v1` | 1 | `wp_content_type_v1` (double-buffered `none`/`photo`/`video`/`game` hints, synchronized subsurface caching, `already_constructed` error, inert on surface destroy, reset on destroy, output priority resolution & DRM/KMS `"content type"` connector property forwarding) |
 
 ## Layout
 

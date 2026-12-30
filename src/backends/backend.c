@@ -11,6 +11,7 @@ struct output {
     bool enabled;
     bool session_lock_frame_rendered;
     bool session_lock_frame_presented;
+    u32 active_content_type;
     void *backend_data;
     struct wl_global *wayland_output_global;
     struct wl_list in_flight_presentation_feedbacks;
@@ -31,6 +32,7 @@ typedef int (*Backend_Open_Drm_Lease_Read_Only_File_Descriptor_Procedure)(void);
 typedef bool (*Backend_Create_Drm_Lease_Procedure)(const u32 *connector_identifiers, int connector_count, int *output_lease_file_descriptor, u32 *output_lessee_identifier);
 typedef void (*Backend_Revoke_Drm_Lease_Procedure)(u32 lessee_identifier);
 typedef void (*Backend_Enumerate_Drm_Lease_Connectors_Procedure)(void);
+typedef void (*Backend_Set_Output_Content_Type_Procedure)(Output *output, u32 content_type);
 
 struct display_backend {
     const char *name;
@@ -50,6 +52,7 @@ struct display_backend {
     Backend_Create_Drm_Lease_Procedure create_drm_lease;
     Backend_Revoke_Drm_Lease_Procedure revoke_drm_lease;
     Backend_Enumerate_Drm_Lease_Connectors_Procedure enumerate_drm_lease_connectors;
+    Backend_Set_Output_Content_Type_Procedure set_output_content_type;
 };
 
 struct backend_state {
@@ -195,4 +198,14 @@ const char *backend_get_drm_device_path(void) {
     if (active_backend == NULL || active_backend->get_drm_device_path == NULL) return NULL;
 
     return active_backend->get_drm_device_path();
+}
+
+void backend_set_output_content_type(Output *output, u32 content_type) {
+    if (output == NULL) return;
+
+    output->active_content_type = content_type;
+
+    if (active_backend != NULL && active_backend->set_output_content_type != NULL) {
+        active_backend->set_output_content_type(output, content_type);
+    }
 }

@@ -62,6 +62,12 @@ typedef struct drm_output_data {
     struct gbm_bo *next_buffer_object;
     bool needs_modeset;
     bool page_flip_pending;
+    bool has_content_type_property;
+    u32 content_type_property_id;
+    bool has_content_type_enum_value[4];
+    u64 content_type_enum_values[4];
+    u32 last_applied_content_type;
+    bool has_applied_content_type;
 } Drm_Output_Data;
 
 typedef struct seat_input_device {
@@ -932,7 +938,8 @@ static void drm_seat_enable_callback(struct libseat *seat, void *user_data) {
     }
 
     for (int i = 0; i < data->output_count; i++) {
-        data->outputs[i]->needs_modeset = true;
+        data->outputs[i]->needs_modeset            = true;
+        data->outputs[i]->has_applied_content_type = false;
         drm_backend_schedule_output_frame(data->outputs[i]->output);
     }
 }
@@ -1187,6 +1194,87 @@ static bool drm_connector_is_non_desktop(int drm_file_descriptor, const drmModeC
     return false;
 }
 
+static void drm_output_discover_content_type_property(int drm_file_descriptor, const drmModeConnector *connector, Drm_Output_Data *output_data) {
+    if (drm_file_descriptor < 0 || connector == NULL || output_data == NULL) return;
+
+    output_data->has_content_type_property = false;
+    output_data->content_type_property_id  = 0;
+    output_data->has_applied_content_type  = false;
+    output_data->last_applied_content_type = WP_CONTENT_TYPE_V1_TYPE_NONE;
+
+    for (int i = 0; i < 4; i++) {
+        output_data->has_content_type_enum_value[i] = false;
+        output_data->content_type_enum_values[i]    = 0;
+    }
+
+    for (int i = 0; i < connector->count_props; i++) {
+        drmModePropertyRes *property = drmModeGetProperty(drm_file_descriptor, connector->props[i]);
+
+        if (property == NULL) continue;
+
+        bool matched = (strcmp(property->name, "content type") == 0) && ((property->flags & DRM_MODE_PROP_ENUM) != 0);
+
+        if (matched) {
+            output_data->has_content_type_property = true;
+            output_data->content_type_property_id  = property->prop_id;
+
+            for (int enum_index = 0; enum_index < property->count_enums; enum_index++) {
+                const char *enum_name = property->enums[enum_index].name;
+                u64 enum_value        = property->enums[enum_index].value;
+
+                if (strcmp(enum_name, "No Data") == 0) {
+                    output_data->has_content_type_enum_value[WP_CONTENT_TYPE_V1_TYPE_NONE] = true;
+                    output_data->content_type_enum_values[WP_CONTENT_TYPE_V1_TYPE_NONE]    = enum_value;
+                } else if (strcmp(enum_name, "Photo") == 0) {
+                    output_data->has_content_type_enum_value[WP_CONTENT_TYPE_V1_TYPE_PHOTO] = true;
+                    output_data->content_type_enum_values[WP_CONTENT_TYPE_V1_TYPE_PHOTO]    = enum_value;
+                } else if (strcmp(enum_name, "Cinema") == 0) {
+                    output_data->has_content_type_enum_value[WP_CONTENT_TYPE_V1_TYPE_VIDEO] = true;
+                    output_data->content_type_enum_values[WP_CONTENT_TYPE_V1_TYPE_VIDEO]    = enum_value;
+                } else if (strcmp(enum_name, "Game") == 0) {
+                    output_data->has_content_type_enum_value[WP_CONTENT_TYPE_V1_TYPE_GAME] = true;
+                    output_data->content_type_enum_values[WP_CONTENT_TYPE_V1_TYPE_GAME]    = enum_value;
+                }
+            }
+
+            drmModeFreeProperty(property);
+            return;
+        }
+
+        drmModeFreeProperty(property);
+    }
+}
+
+static void drm_backend_set_output_content_type(Output *output, u32 content_type) {
+    Drm_Backend_Data *data = drm_data;
+
+    if (data == NULL || !data->session_active || data->drm_file_descriptor < 0 || output == NULL) return;
+
+    Drm_Output_Data *output_data = output->backend_data;
+
+    if (output_data == NULL || !output_data->has_content_type_property) return;
+
+    u32 effective_type = content_type;
+
+    if (effective_type > WP_CONTENT_TYPE_V1_TYPE_GAME || !output_data->has_content_type_enum_value[effective_type]) {
+        effective_type = WP_CONTENT_TYPE_V1_TYPE_NONE;
+    }
+
+    if (!output_data->has_content_type_enum_value[effective_type]) return;
+
+    if (output_data->has_applied_content_type && output_data->last_applied_content_type == effective_type) {
+        return;
+    }
+
+    if (drmModeConnectorSetProperty(data->drm_file_descriptor,
+                                    output_data->connector_id,
+                                    output_data->content_type_property_id,
+                                    output_data->content_type_enum_values[effective_type]) == 0) {
+        output_data->last_applied_content_type = effective_type;
+        output_data->has_applied_content_type  = true;
+    }
+}
+
 static void drm_connector_format_description(int drm_file_descriptor, const drmModeConnector *connector, const char *connector_name, char *output, size_t output_capacity) {
     if (output == NULL || output_capacity == 0) return;
 
@@ -1415,6 +1503,8 @@ static bool drm_setup_outputs(Drm_Backend_Data *data) {
         output_data->egl_surface     = egl_surface;
         output_data->needs_modeset   = true;
 
+        drm_output_discover_content_type_property(data->drm_file_descriptor, connector, output_data);
+
         char name_buffer[64];
         snprintf(name_buffer, sizeof(name_buffer), "DRM-%u", connector->connector_id);
 
@@ -1531,6 +1621,14 @@ static void drm_backend_shutdown(void) {
 
     for (int i = 0; i < data->output_count; i++) {
         Drm_Output_Data *output_data = data->outputs[i];
+
+        if (data->drm_file_descriptor >= 0 && output_data->has_content_type_property &&
+            output_data->has_content_type_enum_value[WP_CONTENT_TYPE_V1_TYPE_NONE]) {
+            drmModeConnectorSetProperty(data->drm_file_descriptor,
+                                        output_data->connector_id,
+                                        output_data->content_type_property_id,
+                                        output_data->content_type_enum_values[WP_CONTENT_TYPE_V1_TYPE_NONE]);
+        }
 
         if (output_data->saved_crtc != NULL && data->drm_file_descriptor >= 0) {
             drmModeSetCrtc(data->drm_file_descriptor, output_data->saved_crtc->crtc_id,
@@ -1885,4 +1983,5 @@ static const Display_Backend drm_kms_backend = {
     .create_drm_lease                          = drm_backend_create_lease,
     .revoke_drm_lease                          = drm_backend_revoke_lease,
     .enumerate_drm_lease_connectors            = drm_backend_enumerate_lease_connectors,
+    .set_output_content_type                   = drm_backend_set_output_content_type,
 };

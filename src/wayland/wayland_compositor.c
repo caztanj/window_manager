@@ -232,6 +232,8 @@ static void wayland_surface_state_reset(Wayland_Surface_State *state) {
     state->has_viewport_source             = false;
     state->has_viewport_destination_update = false;
     state->has_viewport_destination        = false;
+    state->has_content_type_update         = false;
+    state->content_type                    = WP_CONTENT_TYPE_V1_TYPE_NONE;
 }
 
 static void wayland_surface_state_merge_into(Wayland_Surface_State *destination, Wayland_Surface_State *source) {
@@ -327,6 +329,12 @@ static void wayland_surface_state_merge_into(Wayland_Surface_State *destination,
         destination->viewport_destination_width      = source->viewport_destination_width;
         destination->viewport_destination_height     = source->viewport_destination_height;
         source->has_viewport_destination_update      = false;
+    }
+
+    if (source->has_content_type_update) {
+        destination->has_content_type_update = true;
+        destination->content_type            = source->content_type;
+        source->has_content_type_update      = false;
     }
 
     if (source->has_acquire_point) {
@@ -629,6 +637,11 @@ static void wayland_surface_apply_state(Wayland_Surface *surface, Wayland_Surfac
         state->has_viewport_destination_update = false;
     }
 
+    if (state->has_content_type_update) {
+        surface->current_content_type  = state->content_type;
+        state->has_content_type_update = false;
+    }
+
     if (state->has_offset) {
         if (surface->role == WAYLAND_SURFACE_ROLE_TABLET_TOOL_CURSOR) {
             wayland_tablet_handle_cursor_surface_offset(surface, state->buffer_x, state->buffer_y);
@@ -897,6 +910,11 @@ static void wayland_surface_destroy_handler(struct wl_resource *resource) {
     if (surface->viewport != NULL) {
         surface->viewport->surface = NULL;
         surface->viewport          = NULL;
+    }
+
+    if (surface->content_type != NULL) {
+        surface->content_type->surface = NULL;
+        surface->content_type          = NULL;
     }
 
     if (surface->syncobj_surface != NULL) {

@@ -149,6 +149,7 @@ void wayland_session_lock_ensure_keyboard_focus(void);
 void wayland_session_lock_handle_output_resized(Output *output);
 void wayland_session_lock_handle_output_removed(Output *output);
 void wayland_session_lock_notify_output_presented(Output *output);
+u32 wayland_content_type_resolve_for_output(Output *output);
 bool launcher_is_open(void);
 void launcher_close(void);
 void launcher_emit_to_scene(Output *output, Scene_Command_Buffer *output_buffer);
@@ -172,6 +173,7 @@ bool launcher_update_scroll_animation(float64 delta_seconds);
 #include "wayland/wayland_output.c"
 #include "wayland/wayland_presentation.c"
 #include "wayland/wayland_viewporter.c"
+#include "wayland/wayland_content_type.c"
 #include "wayland/wayland_tablet.c"
 #include "wayland/wayland_activation.c"
 #include "wayland/wayland_drm_lease.c"

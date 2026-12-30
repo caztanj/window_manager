@@ -89,6 +89,11 @@ bool wayland_server_initialize(void) {
         return false;
     }
 
+    if (!wayland_content_type_initialize()) {
+        fprintf(stderr, "Error: failed to initialize wp_content_type_manager_v1\n");
+        return false;
+    }
+
     if (!wayland_tablet_initialize()) {
         fprintf(stderr, "Error: failed to initialize zwp_tablet_manager_v2\n");
         return false;
@@ -146,6 +151,7 @@ void wayland_server_shutdown(void) {
     wayland_session_lock_shutdown();
     wayland_activation_shutdown();
     wayland_tablet_shutdown();
+    wayland_content_type_shutdown();
     wayland_viewporter_shutdown();
     wayland_presentation_shutdown();
     wayland_seat_shutdown();

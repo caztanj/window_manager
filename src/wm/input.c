@@ -1585,6 +1585,8 @@ void window_manager_handle_output_frame(Output *output) {
         output->session_lock_frame_rendered = true;
     }
 
+    backend_set_output_content_type(output, wayland_content_type_resolve_for_output(output));
+
     bool frame_ended = active_backend->end_output_frame(output);
 
     if (!frame_ended) {
