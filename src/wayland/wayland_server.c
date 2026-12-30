@@ -33,6 +33,7 @@ bool wayland_server_initialize(void) {
     wl_list_init(&wayland_state->drm_leases);
     wl_list_init(&wayland_state->drm_syncobj_timelines);
     wl_list_init(&wayland_state->session_locks);
+    wl_list_init(&wayland_state->idle_notifications);
     wl_list_init(&wayland_state->output_clients);
     wl_list_init(&wayland_state->data_devices);
     wl_list_init(&wayland_state->data_sources);
@@ -114,6 +115,11 @@ bool wayland_server_initialize(void) {
         return false;
     }
 
+    if (!wayland_idle_notify_initialize()) {
+        fprintf(stderr, "Error: failed to initialize ext_idle_notifier_v1\n");
+        return false;
+    }
+
     wayland_state->clock_timer_source = wl_event_loop_add_timer(wayland_state->event_loop, wayland_clock_timer_callback, NULL);
 
     if (wayland_state->clock_timer_source != NULL) {
@@ -145,6 +151,7 @@ void wayland_server_shutdown(void) {
     }
 
     wayland_dmabuf_shutdown();
+    wayland_idle_notify_shutdown();
     wayland_single_pixel_buffer_shutdown();
     wayland_drm_syncobj_shutdown();
     wayland_drm_lease_shutdown();

@@ -917,6 +917,20 @@ static int drm_libinput_event_handler(int file_descriptor, uint32_t mask, void *
                 break;
             }
 
+            case LIBINPUT_EVENT_GESTURE_SWIPE_BEGIN:
+            case LIBINPUT_EVENT_GESTURE_SWIPE_UPDATE:
+            case LIBINPUT_EVENT_GESTURE_SWIPE_END:
+            case LIBINPUT_EVENT_GESTURE_PINCH_BEGIN:
+            case LIBINPUT_EVENT_GESTURE_PINCH_UPDATE:
+            case LIBINPUT_EVENT_GESTURE_PINCH_END:
+            case LIBINPUT_EVENT_SWITCH_TOGGLE:
+#if defined(WINDOW_MANAGER_LIBINPUT_HAS_GESTURE_HOLD)
+            case LIBINPUT_EVENT_GESTURE_HOLD_BEGIN:
+            case LIBINPUT_EVENT_GESTURE_HOLD_END:
+#endif
+                window_manager_notify_input_activity();
+                break;
+
             default:
                 break;
         }
@@ -936,6 +950,8 @@ static void drm_seat_enable_callback(struct libseat *seat, void *user_data) {
     if (data->libinput != NULL) {
         libinput_resume(data->libinput);
     }
+
+    window_manager_notify_input_activity();
 
     for (int i = 0; i < data->output_count; i++) {
         data->outputs[i]->needs_modeset            = true;

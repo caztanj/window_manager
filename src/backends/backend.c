@@ -65,6 +65,7 @@ struct backend_state {
 #define backend_state  (active_window_manager_context->backend_module_state)
 #define active_backend (active_window_manager_context->backend_module_state->selected_backend)
 
+void window_manager_notify_input_activity(void);
 void window_manager_handle_key_event(u32 time_milliseconds, u32 evdev_keycode, bool pressed);
 void window_manager_handle_pointer_motion_absolute(u32 time_milliseconds, float64 x, float64 y);
 void window_manager_handle_pointer_motion_relative(u32 time_milliseconds, float64 delta_x, float64 delta_y);

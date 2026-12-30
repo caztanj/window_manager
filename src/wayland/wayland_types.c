@@ -17,6 +17,7 @@
 #include "ext-session-lock-v1-server-protocol.h"
 #include "single-pixel-buffer-v1-server-protocol.h"
 #include "content-type-v1-server-protocol.h"
+#include "ext-idle-notify-v1-server-protocol.h"
 
 #define MAXIMUM_DMABUF_PLANES 4
 #define MAXIMUM_PENDING_XDG_CONFIGURES 64
@@ -122,6 +123,18 @@ typedef struct wayland_content_type {
     struct wl_resource *resource;
     Wayland_Surface *surface;
 } Wayland_Content_Type;
+
+typedef struct wayland_idle_notification {
+    struct wl_list link;
+    struct wl_resource *resource;
+    struct wl_event_source *timer_source;
+    struct wl_event_source *zero_timeout_idle_source;
+    u32 timeout_milliseconds;
+    u64 deadline_milliseconds;
+    bool has_deadline;
+    bool idled;
+    bool ignore_inhibitors;
+} Wayland_Idle_Notification;
 
 typedef struct wayland_region_data {
     Rectangle_Integer rectangles[MAXIMUM_REGION_RECTANGLES];
@@ -802,6 +815,7 @@ struct wayland_state {
     struct wl_global *session_lock_manager_global;
     struct wl_global *single_pixel_buffer_manager_global;
     struct wl_global *content_type_manager_global;
+    struct wl_global *idle_notifier_global;
     struct wl_global *seat_global;
     struct wl_global *data_device_manager_global;
 
@@ -827,6 +841,7 @@ struct wayland_state {
     struct wl_list drm_leases;
     struct wl_list drm_syncobj_timelines;
     struct wl_list session_locks;
+    struct wl_list idle_notifications;
     struct wl_list output_clients;
     struct wl_list data_devices;
     struct wl_list data_sources;
@@ -862,6 +877,7 @@ struct wayland_state {
     Wayland_Session_Lock *active_session_lock;
     bool session_locked;
     bool session_lock_abandoned;
+    bool idle_inhibited;
 
     bool drag_active;
     Wayland_Data_Source *drag_source;

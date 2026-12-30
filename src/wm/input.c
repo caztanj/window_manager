@@ -247,9 +247,14 @@ static bool input_handle_compositor_keybinding(xkb_keycode_t xkb_keycode, xkb_ke
     return execute_keybinding_for_key_event(active_modifiers, base_keysym);
 }
 
+void window_manager_notify_input_activity(void) {
+    wayland_idle_notify_activity();
+}
+
 void window_manager_handle_key_event(u32 time_milliseconds, u32 evdev_keycode, bool pressed) {
     bool consumed = false;
 
+    wayland_idle_notify_activity();
     wayland_seat_track_key_state(evdev_keycode, pressed);
 
     if (wayland_state->xkb_state != NULL) {
@@ -688,6 +693,8 @@ static void input_update_pointer_position_internal(u32 time_milliseconds) {
 }
 
 void window_manager_handle_pointer_motion_absolute(u32 time_milliseconds, float64 x, float64 y) {
+    wayland_idle_notify_activity();
+
     input_state->active_cursor_is_tablet_tool = false;
     input_state->active_cursor_tool           = NULL;
     input_state->pointer_x                    = x;
@@ -697,6 +704,8 @@ void window_manager_handle_pointer_motion_absolute(u32 time_milliseconds, float6
 }
 
 void window_manager_handle_pointer_motion_relative(u32 time_milliseconds, float64 delta_x, float64 delta_y) {
+    wayland_idle_notify_activity();
+
     input_state->active_cursor_is_tablet_tool = false;
     input_state->active_cursor_tool           = NULL;
     input_state->pointer_x                   += delta_x;
@@ -706,6 +715,8 @@ void window_manager_handle_pointer_motion_relative(u32 time_milliseconds, float6
 }
 
 void window_manager_handle_pointer_button(u32 time_milliseconds, u32 button_code, bool pressed) {
+    wayland_idle_notify_activity();
+
     if (wayland_session_lock_is_locked()) {
         float64 surface_x        = 0.0;
         float64 surface_y        = 0.0;
@@ -837,6 +848,8 @@ void window_manager_handle_pointer_button(u32 time_milliseconds, u32 button_code
 }
 
 void window_manager_handle_pointer_axis(u32 time_milliseconds, bool horizontal, float64 delta_value) {
+    wayland_idle_notify_activity();
+
     if (wayland_session_lock_is_locked()) {
         if (wayland_state->pointer_focus != NULL && wayland_session_lock_surface_belongs_to_active_lock(wayland_state->pointer_focus)) {
             wayland_seat_send_pointer_axis(time_milliseconds, horizontal, delta_value);
@@ -856,6 +869,8 @@ void window_manager_handle_pointer_axis(u32 time_milliseconds, bool horizontal, 
 }
 
 void window_manager_handle_pointer_axis_detailed(u32 time_milliseconds, bool horizontal, float64 delta_value, s32 value120, u32 axis_source, bool is_stop) {
+    wayland_idle_notify_activity();
+
     if (wayland_session_lock_is_locked()) {
         if (wayland_state->pointer_focus != NULL && wayland_session_lock_surface_belongs_to_active_lock(wayland_state->pointer_focus)) {
             wayland_seat_send_pointer_axis_detailed(time_milliseconds, horizontal, delta_value, value120, axis_source, is_stop);
@@ -878,6 +893,8 @@ void window_manager_handle_pointer_axis_detailed(u32 time_milliseconds, bool hor
 }
 
 void window_manager_handle_touch_down(u32 time_milliseconds, s32 touch_id, float64 x, float64 y) {
+    wayland_idle_notify_activity();
+
     if (wayland_session_lock_is_locked()) {
         float64 surface_x        = 0.0;
         float64 surface_y        = 0.0;
@@ -916,6 +933,8 @@ void window_manager_handle_touch_down(u32 time_milliseconds, s32 touch_id, float
 }
 
 void window_manager_handle_touch_motion(u32 time_milliseconds, s32 touch_id, float64 x, float64 y) {
+    wayland_idle_notify_activity();
+
     if (wayland_session_lock_is_locked()) {
         float64 surface_x        = 0.0;
         float64 surface_y        = 0.0;
@@ -940,6 +959,8 @@ void window_manager_handle_touch_motion(u32 time_milliseconds, s32 touch_id, flo
 }
 
 void window_manager_handle_touch_up(u32 time_milliseconds, s32 touch_id) {
+    wayland_idle_notify_activity();
+
     if (wayland_session_lock_is_locked()) {
         wayland_seat_send_touch_up(time_milliseconds, touch_id);
         return;
@@ -1143,6 +1164,8 @@ static void input_tablet_finish_interactive_grab(void) {
 
 void window_manager_handle_tablet_tool_event(Wayland_Tablet *tablet, Wayland_Tablet_Tool *tool, const Tablet_Tool_Frame_Event *frame_event) {
     if (tool == NULL || tool->removed || frame_event == NULL) return;
+
+    wayland_idle_notify_activity();
 
     bool leaving_proximity = (frame_event->has_proximity_change && !frame_event->proximity_in);
 
@@ -1491,6 +1514,8 @@ void window_manager_handle_tablet_tool_event(Wayland_Tablet *tablet, Wayland_Tab
 }
 
 void window_manager_handle_tablet_pad_button(Wayland_Tablet_Pad *pad, u32 time_milliseconds, u32 group_index, u32 mode, u32 button_index, bool pressed, bool is_mode_toggle) {
+    wayland_idle_notify_activity();
+
     if (wayland_session_lock_is_locked() && (pad == NULL || !wayland_session_lock_surface_belongs_to_active_lock(pad->focus_surface))) return;
     if (lock_screen_is_locked() || launcher_is_open()) return;
 
@@ -1498,6 +1523,8 @@ void window_manager_handle_tablet_pad_button(Wayland_Tablet_Pad *pad, u32 time_m
 }
 
 void window_manager_handle_tablet_pad_mode_switch(Wayland_Tablet_Pad *pad, u32 time_milliseconds, u32 group_index, u32 mode) {
+    wayland_idle_notify_activity();
+
     if (wayland_session_lock_is_locked() && (pad == NULL || !wayland_session_lock_surface_belongs_to_active_lock(pad->focus_surface))) return;
     if (lock_screen_is_locked() || launcher_is_open()) return;
 
@@ -1505,6 +1532,8 @@ void window_manager_handle_tablet_pad_mode_switch(Wayland_Tablet_Pad *pad, u32 t
 }
 
 void window_manager_handle_tablet_pad_ring(Wayland_Tablet_Pad *pad, u32 time_milliseconds, u32 ring_index, bool has_angle, float64 angle_degrees, bool is_stop, bool is_finger_source) {
+    wayland_idle_notify_activity();
+
     if (wayland_session_lock_is_locked() && (pad == NULL || !wayland_session_lock_surface_belongs_to_active_lock(pad->focus_surface))) return;
     if (lock_screen_is_locked() || launcher_is_open()) return;
 
@@ -1512,6 +1541,8 @@ void window_manager_handle_tablet_pad_ring(Wayland_Tablet_Pad *pad, u32 time_mil
 }
 
 void window_manager_handle_tablet_pad_strip(Wayland_Tablet_Pad *pad, u32 time_milliseconds, u32 strip_index, bool has_position, u32 position_value, bool is_stop, bool is_finger_source) {
+    wayland_idle_notify_activity();
+
     if (wayland_session_lock_is_locked() && (pad == NULL || !wayland_session_lock_surface_belongs_to_active_lock(pad->focus_surface))) return;
     if (lock_screen_is_locked() || launcher_is_open()) return;
 
@@ -1519,6 +1550,8 @@ void window_manager_handle_tablet_pad_strip(Wayland_Tablet_Pad *pad, u32 time_mi
 }
 
 void window_manager_handle_tablet_pad_dial(Wayland_Tablet_Pad *pad, u32 time_milliseconds, u32 dial_index, s32 delta_value120) {
+    wayland_idle_notify_activity();
+
     if (wayland_session_lock_is_locked() && (pad == NULL || !wayland_session_lock_surface_belongs_to_active_lock(pad->focus_surface))) return;
     if (lock_screen_is_locked() || launcher_is_open()) return;
 
