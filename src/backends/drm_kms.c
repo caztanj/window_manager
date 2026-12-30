@@ -62,6 +62,7 @@ typedef struct drm_output_data {
     struct gbm_bo *next_buffer_object;
     bool needs_modeset;
     bool page_flip_pending;
+    bool page_flip_is_async;
     bool has_content_type_property;
     u32 content_type_property_id;
     bool has_content_type_enum_value[4];
@@ -89,6 +90,7 @@ typedef struct drm_backend_data {
     int drm_seat_device_id;
     char drm_device_path[256];
     bool supports_addfb2_modifiers;
+    bool supports_async_page_flip;
     struct wl_event_source *drm_event_source;
 
     struct gbm_device *gbm_device;
@@ -234,6 +236,9 @@ static void drm_page_flip_handler(int file_descriptor, unsigned int frame, unsig
     output_data->next_buffer_object    = NULL;
     output_data->page_flip_pending     = false;
 
+    bool was_async_flip           = output_data->page_flip_is_async;
+    output_data->page_flip_is_async = false;
+
     bool has_hardware_timestamp = (seconds != 0 || microseconds != 0);
     u64 timestamp_nanoseconds   = has_hardware_timestamp
         ? ((u64)seconds * 1000000000ULL + (u64)microseconds * 1000ULL)
@@ -241,7 +246,7 @@ static void drm_page_flip_handler(int file_descriptor, unsigned int frame, unsig
     u32 refresh_nanoseconds     = (output_data->output->refresh_millihertz > 0)
         ? (u32)(1000000000000ULL / (u64)output_data->output->refresh_millihertz)
         : 0;
-    u32 presentation_flags      = WP_PRESENTATION_FEEDBACK_KIND_VSYNC |
+    u32 presentation_flags      = (was_async_flip ? 0U : WP_PRESENTATION_FEEDBACK_KIND_VSYNC) |
                                   WP_PRESENTATION_FEEDBACK_KIND_HW_COMPLETION |
                                   (has_hardware_timestamp ? WP_PRESENTATION_FEEDBACK_KIND_HW_CLOCK : 0);
 
@@ -1590,6 +1595,14 @@ static bool drm_backend_initialize(struct wl_event_loop *event_loop) {
         data->supports_addfb2_modifiers = true;
     }
 
+#ifdef DRM_CAP_ASYNC_PAGE_FLIP
+    uint64_t async_flip_capability = 0;
+
+    if (drmGetCap(data->drm_file_descriptor, DRM_CAP_ASYNC_PAGE_FLIP, &async_flip_capability) == 0 && async_flip_capability != 0) {
+        data->supports_async_page_flip = true;
+    }
+#endif
+
     drmSetClientCap(data->drm_file_descriptor, DRM_CLIENT_CAP_UNIVERSAL_PLANES, 1);
 
     data->gbm_device = gbm_create_device(data->drm_file_descriptor);
@@ -1751,8 +1764,24 @@ static bool drm_backend_end_output_frame(Output *output) {
         return true;
     }
 
-    int flip_result = drmModePageFlip(data->drm_file_descriptor, output_data->crtc_id, framebuffer_id,
+    bool used_async_flip = false;
+    int flip_result      = -1;
+
+#ifdef DRM_MODE_PAGE_FLIP_ASYNC
+    if (data->supports_async_page_flip && output->allow_tearing) {
+        flip_result = drmModePageFlip(data->drm_file_descriptor, output_data->crtc_id, framebuffer_id,
+                                      DRM_MODE_PAGE_FLIP_EVENT | DRM_MODE_PAGE_FLIP_ASYNC, output_data);
+
+        if (flip_result == 0) {
+            used_async_flip = true;
+        }
+    }
+#endif
+
+    if (flip_result != 0) {
+        flip_result = drmModePageFlip(data->drm_file_descriptor, output_data->crtc_id, framebuffer_id,
                                       DRM_MODE_PAGE_FLIP_EVENT, output_data);
+    }
 
     if (flip_result != 0) {
         fprintf(stderr, "Error: drmModePageFlip failed: %s\n", strerror(errno));
@@ -1762,6 +1791,7 @@ static bool drm_backend_end_output_frame(Output *output) {
 
     output_data->next_buffer_object = front_buffer_object;
     output_data->page_flip_pending  = true;
+    output_data->page_flip_is_async = used_async_flip;
 
     return true;
 }

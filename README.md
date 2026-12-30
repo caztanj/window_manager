@@ -114,6 +114,7 @@ Protocols advertised by the compositor:
 | `ext-foreign-toplevel-list-v1` | `ext_foreign_toplevel_list_v1` | 1 | `ext_foreign_toplevel_handle_v1` (unique non-reused 32-char ASCII `identifier`, live `title`/`app_id`/`done`, `closed`, `stop`/`finished`, handle lifetime independent of list) |
 | `ext-image-capture-source-v1` | `ext_output_image_capture_source_manager_v1`, `ext_foreign_toplevel_image_capture_source_manager_v1` | 1 | `ext_image_capture_source_v1` (opaque capture sources for `wl_output` and `ext_foreign_toplevel_handle_v1`, inert/invalid source handling on removed outputs and closed windows) |
 | `ext-image-copy-capture-v1` | `ext_image_copy_capture_manager_v1` | 1 | `ext_image_copy_capture_session_v1`, `ext_image_copy_capture_frame_v1`, `ext_image_copy_capture_cursor_session_v1` (output/toplevel/cursor capture into `wl_shm` & DMA-BUF, `paint_cursors`, GLES2 offscreen FBO rendering with software SHM fallback, cursor `enter`/`leave`/`position`/`hotspot`, lock-screen blanking, continuous-capture pacing, full error & `failure_reason` validation) |
+| `tearing-control-v1` | `wp_tearing_control_manager_v1` | 1 | `wp_tearing_control_v1` (double-buffered `vsync`/`async` hints, synchronized subsurface caching, `tearing_control_exists` error, inert on surface destroy, reset on destroy, fullscreen output policy resolution, DRM/KMS `DRM_MODE_PAGE_FLIP_ASYNC` with VSync fallback & accurate `wp_presentation_feedback` flags) |
 
 ## Layout
 

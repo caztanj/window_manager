@@ -234,6 +234,8 @@ static void wayland_surface_state_reset(Wayland_Surface_State *state) {
     state->has_viewport_destination        = false;
     state->has_content_type_update         = false;
     state->content_type                    = WP_CONTENT_TYPE_V1_TYPE_NONE;
+    state->has_tearing_hint_update         = false;
+    state->tearing_hint                    = WP_TEARING_CONTROL_V1_PRESENTATION_HINT_VSYNC;
 }
 
 static void wayland_surface_state_merge_into(Wayland_Surface_State *destination, Wayland_Surface_State *source) {
@@ -335,6 +337,12 @@ static void wayland_surface_state_merge_into(Wayland_Surface_State *destination,
         destination->has_content_type_update = true;
         destination->content_type            = source->content_type;
         source->has_content_type_update      = false;
+    }
+
+    if (source->has_tearing_hint_update) {
+        destination->has_tearing_hint_update = true;
+        destination->tearing_hint            = source->tearing_hint;
+        source->has_tearing_hint_update      = false;
     }
 
     if (source->has_acquire_point) {
@@ -642,6 +650,11 @@ static void wayland_surface_apply_state(Wayland_Surface *surface, Wayland_Surfac
         state->has_content_type_update = false;
     }
 
+    if (state->has_tearing_hint_update) {
+        surface->current_tearing_hint  = state->tearing_hint;
+        state->has_tearing_hint_update = false;
+    }
+
     if (state->has_offset) {
         if (surface->role == WAYLAND_SURFACE_ROLE_TABLET_TOOL_CURSOR) {
             wayland_tablet_handle_cursor_surface_offset(surface, state->buffer_x, state->buffer_y);
@@ -919,6 +932,11 @@ static void wayland_surface_destroy_handler(struct wl_resource *resource) {
     if (surface->content_type != NULL) {
         surface->content_type->surface = NULL;
         surface->content_type          = NULL;
+    }
+
+    if (surface->tearing_control != NULL) {
+        surface->tearing_control->surface = NULL;
+        surface->tearing_control          = NULL;
     }
 
     if (surface->syncobj_surface != NULL) {

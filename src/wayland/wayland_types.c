@@ -21,6 +21,7 @@
 #include "ext-foreign-toplevel-list-v1-server-protocol.h"
 #include "ext-image-capture-source-v1-server-protocol.h"
 #include "ext-image-copy-capture-v1-server-protocol.h"
+#include "tearing-control-v1-server-protocol.h"
 
 #define MAXIMUM_DMABUF_PLANES 4
 #define MAXIMUM_PENDING_XDG_CONFIGURES 64
@@ -126,6 +127,11 @@ typedef struct wayland_content_type {
     struct wl_resource *resource;
     Wayland_Surface *surface;
 } Wayland_Content_Type;
+
+typedef struct wayland_tearing_control {
+    struct wl_resource *resource;
+    Wayland_Surface *surface;
+} Wayland_Tearing_Control;
 
 typedef struct wayland_idle_notification {
     struct wl_list link;
@@ -267,6 +273,8 @@ typedef struct wayland_surface_state {
     int viewport_destination_height;
     bool has_content_type_update;
     u32 content_type;
+    bool has_tearing_hint_update;
+    u32 tearing_hint;
     Wayland_Drm_Syncobj_Timeline *acquire_timeline;
     u64 acquire_point;
     bool has_acquire_point;
@@ -305,6 +313,8 @@ struct wayland_surface {
     Wayland_Viewport *viewport;
     Wayland_Content_Type *content_type;
     u32 current_content_type;
+    Wayland_Tearing_Control *tearing_control;
+    u32 current_tearing_hint;
     Wayland_Drm_Syncobj_Surface *syncobj_surface;
     Wayland_Drm_Syncobj_Timeline *current_release_timeline;
     u64 current_release_point;
@@ -907,6 +917,7 @@ struct wayland_state {
     struct wl_global *session_lock_manager_global;
     struct wl_global *single_pixel_buffer_manager_global;
     struct wl_global *content_type_manager_global;
+    struct wl_global *tearing_control_manager_global;
     struct wl_global *idle_notifier_global;
     struct wl_global *foreign_toplevel_list_global;
     struct wl_global *output_image_capture_source_manager_global;

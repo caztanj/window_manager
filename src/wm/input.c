@@ -1621,6 +1621,7 @@ void window_manager_handle_output_frame(Output *output) {
     }
 
     backend_set_output_content_type(output, wayland_content_type_resolve_for_output(output));
+    backend_set_output_allow_tearing(output, wayland_tearing_control_resolve_for_output(output));
 
     bool frame_ended = active_backend->end_output_frame(output);
 

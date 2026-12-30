@@ -12,6 +12,7 @@ struct output {
     bool session_lock_frame_rendered;
     bool session_lock_frame_presented;
     u32 active_content_type;
+    bool allow_tearing;
     void *backend_data;
     struct wl_global *wayland_output_global;
     struct wl_list in_flight_presentation_feedbacks;
@@ -209,4 +210,10 @@ void backend_set_output_content_type(Output *output, u32 content_type) {
     if (active_backend != NULL && active_backend->set_output_content_type != NULL) {
         active_backend->set_output_content_type(output, content_type);
     }
+}
+
+void backend_set_output_allow_tearing(Output *output, bool allow_tearing) {
+    if (output == NULL) return;
+
+    output->allow_tearing = allow_tearing;
 }

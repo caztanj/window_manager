@@ -302,6 +302,9 @@ generate_protocol_file "private-code" "protocols/ext-image-capture-source-v1.xml
 generate_protocol_file "server-header" "protocols/ext-image-copy-capture-v1.xml" "$protocol_directory/ext-image-copy-capture-v1-server-protocol.h"
 generate_protocol_file "private-code" "protocols/ext-image-copy-capture-v1.xml" "$protocol_directory/ext-image-copy-capture-v1-protocol.c"
 
+generate_protocol_file "server-header" "protocols/tearing-control-v1.xml" "$protocol_directory/tearing-control-v1-server-protocol.h"
+generate_protocol_file "private-code" "protocols/tearing-control-v1.xml" "$protocol_directory/tearing-control-v1-protocol.c"
+
 compile_protocol_object "$protocol_directory/xdg-shell-protocol.c" "$protocol_directory/xdg-shell-protocol.o"
 compile_protocol_object "$protocol_directory/linux-dmabuf-v1-protocol.c" "$protocol_directory/linux-dmabuf-v1-protocol.o"
 compile_protocol_object "$protocol_directory/xdg-decoration-unstable-v1-protocol.c" "$protocol_directory/xdg-decoration-unstable-v1-protocol.o"
@@ -318,6 +321,7 @@ compile_protocol_object "$protocol_directory/ext-idle-notify-v1-protocol.c" "$pr
 compile_protocol_object "$protocol_directory/ext-foreign-toplevel-list-v1-protocol.c" "$protocol_directory/ext-foreign-toplevel-list-v1-protocol.o"
 compile_protocol_object "$protocol_directory/ext-image-capture-source-v1-protocol.c" "$protocol_directory/ext-image-capture-source-v1-protocol.o"
 compile_protocol_object "$protocol_directory/ext-image-copy-capture-v1-protocol.c" "$protocol_directory/ext-image-copy-capture-v1-protocol.o"
+compile_protocol_object "$protocol_directory/tearing-control-v1-protocol.c" "$protocol_directory/tearing-control-v1-protocol.o"
 
 if [ "$enable_nested" -eq 1 ]; then
     generate_protocol_file "client-header" "protocols/xdg-shell.xml" "$protocol_directory/xdg-shell-client-protocol.h"
@@ -398,6 +402,7 @@ printf "Building window_manager %s (%s, os=%s, nested=%d, drm=%d, udev=%d, freet
     "$protocol_directory/ext-foreign-toplevel-list-v1-protocol.o" \
     "$protocol_directory/ext-image-capture-source-v1-protocol.o" \
     "$protocol_directory/ext-image-copy-capture-v1-protocol.o" \
+    "$protocol_directory/tearing-control-v1-protocol.o" \
     -o "$output_directory/window_manager" \
     $optimization_flags "$version_define" $define_flags \
     -I"$protocol_directory" $include_flags $library_flags \
