@@ -662,13 +662,15 @@ static void wayland_surface_apply_state(Wayland_Surface *surface, Wayland_Surfac
         if (buffer_resource == NULL) {
             wayland_surface_release_current_buffer(surface);
             renderer_destroy_texture(&surface->texture);
-            surface->buffer_width    = 0;
-            surface->buffer_height   = 0;
-            surface->width           = 0;
-            surface->height          = 0;
-            surface->buffer_offset_x = 0;
-            surface->buffer_offset_y = 0;
-            surface->mapped          = false;
+            surface->has_single_pixel_color = false;
+            surface->single_pixel_color     = (Color_Rgba) { 0 };
+            surface->buffer_width           = 0;
+            surface->buffer_height          = 0;
+            surface->width                  = 0;
+            surface->height                 = 0;
+            surface->buffer_offset_x        = 0;
+            surface->buffer_offset_y        = 0;
+            surface->mapped                 = false;
         } else {
             bool has_viewport                = (surface->has_viewport_source || surface->has_viewport_destination);
             int scale                        = MAX(1, surface->buffer_scale);
@@ -684,6 +686,8 @@ static void wayland_surface_apply_state(Wayland_Surface *surface, Wayland_Surfac
                 }
 
                 wayland_surface_release_current_buffer(surface);
+                surface->has_single_pixel_color = false;
+                surface->single_pixel_color     = (Color_Rgba) { 0 };
 
                 wl_shm_buffer_begin_access(shm_buffer);
                 int buffer_stride  = wl_shm_buffer_get_stride(shm_buffer);
@@ -731,6 +735,8 @@ static void wayland_surface_apply_state(Wayland_Surface *surface, Wayland_Surfac
 
                         renderer_destroy_texture(&surface->texture);
                         surface->texture                  = next_texture;
+                        surface->has_single_pixel_color   = false;
+                        surface->single_pixel_color       = (Color_Rgba) { 0 };
                         surface->current_buffer_resource  = buffer_resource;
                         surface->current_buffer_is_dmabuf = true;
 
@@ -770,8 +776,34 @@ static void wayland_surface_apply_state(Wayland_Surface *surface, Wayland_Surfac
                         wayland_callback_list_fire_done(&state->release_callbacks, 0);
                     }
                 } else {
-                    wl_buffer_send_release(buffer_resource);
-                    wayland_callback_list_fire_done(&state->release_callbacks, 0);
+                    Wayland_Single_Pixel_Buffer *single_pixel_buffer = wayland_single_pixel_buffer_from_resource(buffer_resource);
+
+                    if (single_pixel_buffer != NULL) {
+                        if (!has_viewport && surface->resource != NULL && (1 % scale) != 0) {
+                            wl_resource_post_error(surface->resource, WL_SURFACE_ERROR_INVALID_SIZE, "single-pixel buffer size is not divisible by buffer_scale");
+                            return;
+                        }
+
+                        wayland_surface_release_current_buffer(surface);
+                        renderer_destroy_texture(&surface->texture);
+
+                        surface->has_single_pixel_color = true;
+                        surface->single_pixel_color     = (Color_Rgba) {
+                            .red   = (float32)((float64)single_pixel_buffer->red / 4294967295.0),
+                            .green = (float32)((float64)single_pixel_buffer->green / 4294967295.0),
+                            .blue  = (float32)((float64)single_pixel_buffer->blue / 4294967295.0),
+                            .alpha = (float32)((float64)single_pixel_buffer->alpha / 4294967295.0),
+                        };
+                        surface->buffer_width  = 1;
+                        surface->buffer_height = 1;
+                        surface->mapped        = true;
+
+                        wl_buffer_send_release(buffer_resource);
+                        wayland_callback_list_fire_done(&state->release_callbacks, 0);
+                    } else {
+                        wl_buffer_send_release(buffer_resource);
+                        wayland_callback_list_fire_done(&state->release_callbacks, 0);
+                    }
                 }
             }
         }
@@ -903,6 +935,7 @@ static void wayland_surface_destroy_handler(struct wl_resource *resource) {
 
     wayland_surface_release_current_buffer(surface);
     renderer_destroy_texture(&surface->texture);
+    surface->has_single_pixel_color = false;
 
     wl_list_remove(&surface->link);
     memory_free(default_allocator, surface);

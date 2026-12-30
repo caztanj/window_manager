@@ -15,6 +15,7 @@
 #include "drm-lease-v1-server-protocol.h"
 #include "linux-drm-syncobj-v1-server-protocol.h"
 #include "ext-session-lock-v1-server-protocol.h"
+#include "single-pixel-buffer-v1-server-protocol.h"
 
 #define MAXIMUM_DMABUF_PLANES 4
 #define MAXIMUM_PENDING_XDG_CONFIGURES 64
@@ -81,6 +82,14 @@ struct wayland_dmabuf_buffer {
     u32 strides[MAXIMUM_DMABUF_PLANES];
     u64 modifiers[MAXIMUM_DMABUF_PLANES];
     bool has_plane[MAXIMUM_DMABUF_PLANES];
+};
+
+struct wayland_single_pixel_buffer {
+    struct wl_resource *resource;
+    u32 red;
+    u32 green;
+    u32 blue;
+    u32 alpha;
 };
 
 typedef struct wayland_dmabuf_params {
@@ -197,6 +206,8 @@ struct wayland_surface {
     bool current_buffer_is_dmabuf;
 
     Renderer_Texture texture;
+    bool has_single_pixel_color;
+    Color_Rgba single_pixel_color;
     int buffer_width;
     int buffer_height;
     int width;
@@ -779,6 +790,7 @@ struct wayland_state {
     struct wl_global *drm_lease_device_global;
     struct wl_global *drm_syncobj_manager_global;
     struct wl_global *session_lock_manager_global;
+    struct wl_global *single_pixel_buffer_manager_global;
     struct wl_global *seat_global;
     struct wl_global *data_device_manager_global;
 

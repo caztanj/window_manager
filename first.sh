@@ -280,6 +280,9 @@ generate_protocol_file "private-code" "protocols/linux-drm-syncobj-v1.xml" "$pro
 generate_protocol_file "server-header" "protocols/ext-session-lock-v1.xml" "$protocol_directory/ext-session-lock-v1-server-protocol.h"
 generate_protocol_file "private-code" "protocols/ext-session-lock-v1.xml" "$protocol_directory/ext-session-lock-v1-protocol.c"
 
+generate_protocol_file "server-header" "protocols/single-pixel-buffer-v1.xml" "$protocol_directory/single-pixel-buffer-v1-server-protocol.h"
+generate_protocol_file "private-code" "protocols/single-pixel-buffer-v1.xml" "$protocol_directory/single-pixel-buffer-v1-protocol.c"
+
 compile_protocol_object "$protocol_directory/xdg-shell-protocol.c" "$protocol_directory/xdg-shell-protocol.o"
 compile_protocol_object "$protocol_directory/linux-dmabuf-v1-protocol.c" "$protocol_directory/linux-dmabuf-v1-protocol.o"
 compile_protocol_object "$protocol_directory/xdg-decoration-unstable-v1-protocol.c" "$protocol_directory/xdg-decoration-unstable-v1-protocol.o"
@@ -290,6 +293,7 @@ compile_protocol_object "$protocol_directory/xdg-activation-v1-protocol.c" "$pro
 compile_protocol_object "$protocol_directory/drm-lease-v1-protocol.c" "$protocol_directory/drm-lease-v1-protocol.o"
 compile_protocol_object "$protocol_directory/linux-drm-syncobj-v1-protocol.c" "$protocol_directory/linux-drm-syncobj-v1-protocol.o"
 compile_protocol_object "$protocol_directory/ext-session-lock-v1-protocol.c" "$protocol_directory/ext-session-lock-v1-protocol.o"
+compile_protocol_object "$protocol_directory/single-pixel-buffer-v1-protocol.c" "$protocol_directory/single-pixel-buffer-v1-protocol.o"
 
 if [ "$enable_nested" -eq 1 ]; then
     generate_protocol_file "client-header" "protocols/xdg-shell.xml" "$protocol_directory/xdg-shell-client-protocol.h"
@@ -364,6 +368,7 @@ printf "Building window_manager %s (%s, os=%s, nested=%d, drm=%d, udev=%d, freet
     "$protocol_directory/drm-lease-v1-protocol.o" \
     "$protocol_directory/linux-drm-syncobj-v1-protocol.o" \
     "$protocol_directory/ext-session-lock-v1-protocol.o" \
+    "$protocol_directory/single-pixel-buffer-v1-protocol.o" \
     -o "$output_directory/window_manager" \
     $optimization_flags "$version_define" $define_flags \
     -I"$protocol_directory" $include_flags $library_flags \

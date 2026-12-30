@@ -104,6 +104,11 @@ bool wayland_server_initialize(void) {
         return false;
     }
 
+    if (!wayland_single_pixel_buffer_initialize()) {
+        fprintf(stderr, "Error: failed to initialize wp_single_pixel_buffer_manager_v1\n");
+        return false;
+    }
+
     wayland_state->clock_timer_source = wl_event_loop_add_timer(wayland_state->event_loop, wayland_clock_timer_callback, NULL);
 
     if (wayland_state->clock_timer_source != NULL) {
@@ -135,6 +140,7 @@ void wayland_server_shutdown(void) {
     }
 
     wayland_dmabuf_shutdown();
+    wayland_single_pixel_buffer_shutdown();
     wayland_drm_syncobj_shutdown();
     wayland_drm_lease_shutdown();
     wayland_session_lock_shutdown();

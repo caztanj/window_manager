@@ -92,6 +92,7 @@ typedef struct wayland_xdg_surface Wayland_Xdg_Surface;
 typedef struct wayland_xdg_toplevel Wayland_Xdg_Toplevel;
 typedef struct wayland_xdg_popup Wayland_Xdg_Popup;
 typedef struct wayland_dmabuf_buffer Wayland_Dmabuf_Buffer;
+typedef struct wayland_single_pixel_buffer Wayland_Single_Pixel_Buffer;
 typedef struct wayland_tablet Wayland_Tablet;
 typedef struct wayland_tablet_tool Wayland_Tablet_Tool;
 typedef struct wayland_tablet_pad Wayland_Tablet_Pad;
@@ -164,6 +165,7 @@ bool launcher_update_scroll_animation(float64 delta_seconds);
 #include "wm/input.c"
 
 #include "wayland/wayland_dmabuf.c"
+#include "wayland/wayland_single_pixel_buffer.c"
 #include "wayland/wayland_compositor.c"
 #include "wayland/wayland_xdg_shell.c"
 #include "wayland/wayland_seat.c"

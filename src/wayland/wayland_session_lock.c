@@ -504,7 +504,8 @@ static void wayland_session_lock_get_lock_surface_request(struct wl_client *clie
         return;
     }
 
-    if (surface->mapped || surface->texture.valid || surface->current_buffer_resource != NULL || surface->pending.buffer_resource != NULL) {
+    if (surface->mapped || surface->texture.valid || surface->has_single_pixel_color ||
+        surface->current_buffer_resource != NULL || surface->pending.buffer_resource != NULL) {
         wl_resource_post_error(resource, EXT_SESSION_LOCK_V1_ERROR_ALREADY_CONSTRUCTED, "surface already has a buffer attached or committed");
         return;
     }

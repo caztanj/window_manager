@@ -39,6 +39,7 @@ typedef struct gles2_solid_program {
     GLint uniform_color;
     GLint uniform_opacity;
     GLint uniform_corner_radius;
+    GLint uniform_premultiplied;
 } Gles2_Solid_Program;
 
 typedef struct gles2_texture_program {
@@ -170,16 +171,21 @@ static const char *gles2_solid_fragment_source =
     "uniform vec4 u_color;\n"
     "uniform float u_opacity;\n"
     "uniform float u_corner_radius;\n"
+    "uniform float u_premultiplied;\n"
     "varying vec2 v_local_position;\n"
     "void main() {\n"
-    "    float alpha = u_color.a * u_opacity;\n"
+    "    float mask = u_opacity;\n"
     "    if (u_corner_radius > 0.0) {\n"
     "        vec2 half_size = u_rectangle.zw * 0.5;\n"
     "        vec2 offset = abs(v_local_position - half_size) - (half_size - vec2(u_corner_radius));\n"
     "        float distance = length(max(offset, 0.0)) + min(max(offset.x, offset.y), 0.0) - u_corner_radius;\n"
-    "        alpha *= 1.0 - smoothstep(-0.5, 0.5, distance);\n"
+    "        mask *= 1.0 - smoothstep(-0.5, 0.5, distance);\n"
     "    }\n"
-    "    gl_FragColor = vec4(u_color.rgb, alpha);\n"
+    "    if (u_premultiplied > 0.5) {\n"
+    "        gl_FragColor = u_color * mask;\n"
+    "    } else {\n"
+    "        gl_FragColor = vec4(u_color.rgb, u_color.a * mask);\n"
+    "    }\n"
     "}\n";
 
 static const char *gles2_texture_vertex_source =
@@ -421,6 +427,7 @@ static bool gles2_initialize(void *egl_display_pointer, void *egl_context_pointe
         .uniform_color         = glGetUniformLocation(solid_program_id, "u_color"),
         .uniform_opacity       = glGetUniformLocation(solid_program_id, "u_opacity"),
         .uniform_corner_radius = glGetUniformLocation(solid_program_id, "u_corner_radius"),
+        .uniform_premultiplied = glGetUniformLocation(solid_program_id, "u_premultiplied"),
     };
 
     GLuint texture_2d_program_id = gles2_link_program(gles2_texture_vertex_source, gles2_texture_2d_fragment_source);
@@ -766,13 +773,14 @@ static void gles2_render_scene(const Scene_Command_Buffer *command_buffer, int v
             }
 
             case SCENE_COMMAND_SOLID_RECTANGLE: {
-                glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+                glBlendFunc(command->premultiplied ? GL_ONE : GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
                 glUseProgram(state->solid_program.program_id);
                 glUniform2f(state->solid_program.uniform_resolution, (float32)viewport_width, (float32)viewport_height);
                 glUniform4f(state->solid_program.uniform_rectangle, command->rectangle.x, command->rectangle.y, command->rectangle.width, command->rectangle.height);
                 glUniform4f(state->solid_program.uniform_color, command->color.red, command->color.green, command->color.blue, command->color.alpha);
                 glUniform1f(state->solid_program.uniform_opacity, command->opacity);
                 glUniform1f(state->solid_program.uniform_corner_radius, command->corner_radius);
+                glUniform1f(state->solid_program.uniform_premultiplied, command->premultiplied ? 1.0f : 0.0f);
                 glEnableVertexAttribArray((GLuint)state->solid_program.attribute_position);
                 glVertexAttribPointer((GLuint)state->solid_program.attribute_position, 2, GL_FLOAT, GL_FALSE, 0, NULL);
                 glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
