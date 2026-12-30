@@ -63,6 +63,7 @@ void wayland_xdg_reconstrain_reactive_popups_for_toplevel(Wayland_Xdg_Toplevel *
 bool wayland_xdg_has_active_popup_grab(void);
 void wayland_seat_set_keyboard_focus(Wayland_Surface *surface);
 void wayland_seat_clear_surface_focus(Wayland_Surface *surface);
+void window_switch_workspace(int workspace_index);
 
 void window_state_initialize(void) {
     window_state->windows                = array_window_pointer_new();
@@ -145,6 +146,11 @@ Managed_Window *window_create(Wayland_Xdg_Toplevel *toplevel, Wayland_Surface *s
 
     window->id                              = window_state->next_window_id++;
     window->workspace_index                 = window_state->active_workspace_index;
+
+    if (surface != NULL && surface->has_pending_activation && surface->has_pending_activation_workspace) {
+        window->workspace_index = clamp_integer(surface->pending_activation_workspace, 0, settings.workspace_count - 1);
+    }
+
     window->mode                            = WINDOW_MODE_TILED;
     window->previous_mode_before_fullscreen = WINDOW_MODE_TILED;
     window->previous_mode_before_maximized  = WINDOW_MODE_TILED;
@@ -331,12 +337,29 @@ static Managed_Window *window_find_fallback_focus(int workspace_index, Managed_W
 void window_map(Managed_Window *window) {
     if (window == NULL || window->mapped) return;
 
+    bool should_activate = false;
+
+    if (window->surface != NULL && window->surface->has_pending_activation) {
+        should_activate = true;
+
+        if (window->surface->has_pending_activation_workspace) {
+            window->workspace_index = clamp_integer(window->surface->pending_activation_workspace, 0, settings.workspace_count - 1);
+        }
+
+        window->surface->has_pending_activation           = false;
+        window->surface->has_pending_activation_workspace = false;
+    }
+
     window->mapped = true;
 
     Output *output = backend_get_primary_output();
 
     if (output != NULL) {
         layout_arrange_workspace(output, window->workspace_index);
+    }
+
+    if (should_activate && window->workspace_index != window_state->active_workspace_index) {
+        window_switch_workspace(window->workspace_index);
     }
 
     if (window->workspace_index == window_state->active_workspace_index) {

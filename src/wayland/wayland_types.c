@@ -11,6 +11,7 @@
 #include "presentation-time-server-protocol.h"
 #include "viewporter-server-protocol.h"
 #include "tablet-v2-server-protocol.h"
+#include "xdg-activation-v1-server-protocol.h"
 
 #define MAXIMUM_DMABUF_PLANES 4
 #define MAXIMUM_PENDING_XDG_CONFIGURES 64
@@ -23,6 +24,8 @@
 #define MAXIMUM_TABLET_PAD_GROUPS 16
 #define MAXIMUM_TABLET_PAD_BUTTONS 64
 #define MAXIMUM_TABLET_PAD_CONTROLS 16
+#define MAXIMUM_ACTIVATION_TOKENS 64
+#define ACTIVATION_TOKEN_STRING_LENGTH 33
 
 typedef struct wayland_input_serial_entry {
     u32 serial;
@@ -217,6 +220,10 @@ struct wayland_surface {
 
     bool has_window_geometry;
     Rectangle_Integer window_geometry;
+
+    bool has_pending_activation;
+    bool has_pending_activation_workspace;
+    int pending_activation_workspace;
 };
 
 typedef struct wayland_xdg_positioner_rules {
@@ -594,6 +601,26 @@ typedef struct wayland_tablet_pad_dial_resource {
     u32 dial_index;
 } Wayland_Tablet_Pad_Dial_Resource;
 
+typedef struct wayland_activation_token_builder {
+    struct wl_list link;
+    struct wl_resource *resource;
+    bool committed;
+    bool has_serial;
+    bool serial_valid;
+    bool has_requesting_surface;
+    Wayland_Surface *requesting_surface;
+    char application_identifier[256];
+} Wayland_Activation_Token_Builder;
+
+typedef struct wayland_activation_token {
+    struct wl_list link;
+    char token[ACTIVATION_TOKEN_STRING_LENGTH];
+    char application_identifier[256];
+    int workspace_index;
+    bool has_workspace;
+    u64 created_timestamp_nanoseconds;
+} Wayland_Activation_Token;
+
 typedef struct wayland_data_source {
     struct wl_list link;
     struct wl_resource *resource;
@@ -636,6 +663,7 @@ struct wayland_state {
     struct wl_global *presentation_global;
     struct wl_global *viewporter_global;
     struct wl_global *tablet_manager_global;
+    struct wl_global *xdg_activation_global;
     struct wl_global *seat_global;
     struct wl_global *data_device_manager_global;
 
@@ -653,10 +681,14 @@ struct wayland_state {
     struct wl_list tablets;
     struct wl_list tablet_tools;
     struct wl_list tablet_pads;
+    struct wl_list activation_token_builders;
+    struct wl_list activation_tokens;
     struct wl_list output_clients;
     struct wl_list data_devices;
     struct wl_list data_sources;
     struct wl_list data_offers;
+
+    u64 activation_token_counter;
 
     u32 seat_capabilities;
     u32 pressed_keys[MAXIMUM_PRESSED_KEYS];

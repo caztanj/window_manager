@@ -266,7 +266,9 @@ int main(int argc, char *argv[]) {
             wayland_state->socket_name, settings.terminal_command);
 
     if (cli_options.startup_command != NULL && cli_options.startup_command[0] != '\0') {
-        platform_spawn_client_process(cli_options.startup_command, wayland_state->socket_name);
+        char activation_token[ACTIVATION_TOKEN_STRING_LENGTH];
+        bool has_token = wayland_activation_create_compositor_token(window_state->active_workspace_index, NULL, activation_token, sizeof(activation_token));
+        platform_spawn_client_process_with_activation_token(cli_options.startup_command, wayland_state->socket_name, has_token ? activation_token : NULL);
     }
 
     reset_temporary_storage();

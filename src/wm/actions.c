@@ -77,9 +77,14 @@ struct actions_state {
 
 #define actions_state (active_window_manager_context->actions_module_state)
 
+bool wayland_activation_create_compositor_token(int workspace_index, const char *application_identifier, char *output_token, size_t output_capacity);
+
 static void action_spawn_terminal(int argument) {
     UNUSED(argument);
-    platform_spawn_client_process(settings.terminal_command, wayland_state->socket_name);
+
+    char activation_token[ACTIVATION_TOKEN_STRING_LENGTH];
+    bool has_token = wayland_activation_create_compositor_token(window_state->active_workspace_index, NULL, activation_token, sizeof(activation_token));
+    platform_spawn_client_process_with_activation_token(settings.terminal_command, wayland_state->socket_name, has_token ? activation_token : NULL);
 }
 
 static void action_close_window(int argument) {

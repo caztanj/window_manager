@@ -7,6 +7,7 @@ void wayland_seat_cancel_drag_for_surface(Wayland_Surface *surface);
 void wayland_tablet_clear_surface_focus(Wayland_Surface *surface);
 void wayland_tablet_handle_cursor_surface_offset(Wayland_Surface *surface, int offset_x, int offset_y);
 bool wayland_tablet_surface_is_active_cursor(const Wayland_Surface *surface);
+void wayland_activation_clear_surface(Wayland_Surface *surface);
 void wayland_output_send_surface_enter(Wayland_Surface *surface, Output *output);
 void wayland_output_send_surface_leave(Wayland_Surface *surface, Output *output);
 void wayland_presentation_discard_feedback_list(struct wl_list *feedback_list);
@@ -736,6 +737,7 @@ static void wayland_surface_destroy_handler(struct wl_resource *resource) {
     wayland_seat_clear_surface_touch_focus(surface);
     wayland_seat_cancel_drag_for_surface(surface);
     wayland_tablet_clear_surface_focus(surface);
+    wayland_activation_clear_surface(surface);
 
     if (surface->entered_output != NULL) {
         wayland_output_send_surface_leave(surface, surface->entered_output);

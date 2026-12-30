@@ -92,6 +92,7 @@ void input_cancel_interactive_grab(void);
 void wayland_xdg_dismiss_popups(void);
 void wayland_seat_set_keyboard_focus(Wayland_Surface *surface);
 void wayland_tablet_clear_all_tool_focus(void);
+bool wayland_activation_create_compositor_token(int workspace_index, const char *application_identifier, char *output_token, size_t output_capacity);
 void wayland_seat_update_pointer_focus(Wayland_Surface *surface, float64 surface_x, float64 surface_y);
 void launcher_handle_key(xkb_keycode_t xkb_keycode, xkb_keysym_t keysym, u32 active_modifiers);
 
@@ -1334,7 +1335,10 @@ static void launcher_launch_application_index(int application_index) {
 
     /* Destroy libeditor (and join its worker threads) before forking the launched process. */
     launcher_close();
-    platform_spawn_client_process(command_buffer, wayland_state->socket_name);
+
+    char activation_token[ACTIVATION_TOKEN_STRING_LENGTH];
+    bool has_token = wayland_activation_create_compositor_token(window_state->active_workspace_index, NULL, activation_token, sizeof(activation_token));
+    platform_spawn_client_process_with_activation_token(command_buffer, wayland_state->socket_name, has_token ? activation_token : NULL);
 }
 
 static void launcher_move_selection(int delta) {

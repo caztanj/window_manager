@@ -358,7 +358,7 @@ void platform_install_child_reaper(void) {
     sigaction(SIGCHLD, &action, NULL);
 }
 
-bool platform_spawn_client_process(const char *command, const char *wayland_socket_name) {
+bool platform_spawn_client_process_with_activation_token(const char *command, const char *wayland_socket_name, const char *activation_token) {
     if (command == NULL || command[0] == '\0') return false;
 
     pid_t process_id = fork();
@@ -373,6 +373,12 @@ bool platform_spawn_client_process(const char *command, const char *wayland_sock
 
         if (wayland_socket_name != NULL && wayland_socket_name[0] != '\0') {
             setenv("WAYLAND_DISPLAY", wayland_socket_name, 1);
+        }
+
+        if (activation_token != NULL && activation_token[0] != '\0') {
+            setenv("XDG_ACTIVATION_TOKEN", activation_token, 1);
+        } else {
+            unsetenv("XDG_ACTIVATION_TOKEN");
         }
 
         unsetenv("DISPLAY");
@@ -391,6 +397,10 @@ bool platform_spawn_client_process(const char *command, const char *wayland_sock
     }
 
     return true;
+}
+
+bool platform_spawn_client_process(const char *command, const char *wayland_socket_name) {
+    return platform_spawn_client_process_with_activation_token(command, wayland_socket_name, NULL);
 }
 
 void platform_secure_zero_memory(void *pointer, size_t byte_count) {
