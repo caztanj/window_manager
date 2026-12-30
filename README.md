@@ -86,6 +86,22 @@ Modifiers: `Mod`, `Super`, `Ctrl`, `Alt`, `Shift`. Separate multiple shortcuts f
 
 Actions: `spawn_terminal`, `close_window`, `lock_screen`, `toggle_launcher`, `quit`, `focus_next`, `focus_previous`, `swap_next`, `swap_previous`, `promote_to_master`, `shrink_master`, `grow_master`, `toggle_floating`, `toggle_fullscreen`, `switch_workspace_1`–`switch_workspace_10`, `move_to_workspace_1`–`move_to_workspace_10`.
 
+## Wayland Protocols
+
+Protocols advertised by the compositor:
+
+| Protocol | Global | Version | Notes |
+| --- | --- | --- | --- |
+| Core (`wayland`) | `wl_compositor` | 5 | `wl_surface`, `wl_region`, `wl_callback` (frame callbacks, buffer scale/offset; opaque/input regions are no-ops) |
+| Core (`wayland`) | `wl_subcompositor` | 1 | `wl_subsurface` (positioning, stacking, sync/desync) |
+| Core (`wayland`) | `wl_shm` | `libwayland` | Shared-memory buffers (`ARGB8888`, `XRGB8888`) via `wl_display_init_shm` |
+| Core (`wayland`) | `wl_seat` | 7 | Pointer and keyboard (XKB v1 keymap, repeat info on v4+, pointer frame on v5+); no touch |
+| Core (`wayland`) | `wl_data_device_manager` | 3 | Clipboard selection (`wl_data_device`, `wl_data_source`, `wl_data_offer`); drag-and-drop is a no-op |
+| Core (`wayland`) | `wl_output` | 4 | Output geometry, mode, scale (v2+), name (v4+), and `done` (v2+) |
+| `xdg-shell` | `xdg_wm_base` | 5 | `xdg_surface`, `xdg_toplevel`, `xdg_popup`, `xdg_positioner` (`set_parent`, `show_window_menu`, `set_minimized` are no-ops) |
+| `xdg-decoration-unstable-v1` | `zxdg_decoration_manager_v1` | 1 | Always configures server-side decorations (`server_side`) |
+| `linux-dmabuf-v1` | `zwp_linux_dmabuf_v1` | 4 | DMA-BUF import, `create`/`create_immed`, legacy format/modifier events (v1–v3), format table/tranche feedback (v4) |
+
 ## Layout
 
 ```text
