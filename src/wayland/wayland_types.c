@@ -18,6 +18,9 @@
 #include "single-pixel-buffer-v1-server-protocol.h"
 #include "content-type-v1-server-protocol.h"
 #include "ext-idle-notify-v1-server-protocol.h"
+#include "ext-foreign-toplevel-list-v1-server-protocol.h"
+#include "ext-image-capture-source-v1-server-protocol.h"
+#include "ext-image-copy-capture-v1-server-protocol.h"
 
 #define MAXIMUM_DMABUF_PLANES 4
 #define MAXIMUM_PENDING_XDG_CONFIGURES 64
@@ -135,6 +138,85 @@ typedef struct wayland_idle_notification {
     bool idled;
     bool ignore_inhibitors;
 } Wayland_Idle_Notification;
+
+typedef struct wayland_foreign_toplevel_list {
+    struct wl_list link;
+    struct wl_resource *resource;
+    bool stopped;
+} Wayland_Foreign_Toplevel_List;
+
+typedef struct wayland_foreign_toplevel_handle {
+    struct wl_list link;
+    struct wl_resource *resource;
+    Wayland_Foreign_Toplevel_List *list;
+    Managed_Window *window;
+    bool closed;
+} Wayland_Foreign_Toplevel_Handle;
+
+typedef enum {
+    WAYLAND_IMAGE_CAPTURE_SOURCE_KIND_NONE = 0,
+    WAYLAND_IMAGE_CAPTURE_SOURCE_KIND_OUTPUT,
+    WAYLAND_IMAGE_CAPTURE_SOURCE_KIND_TOPLEVEL,
+    WAYLAND_IMAGE_CAPTURE_SOURCE_KIND_CURSOR,
+} Wayland_Image_Capture_Source_Kind;
+
+typedef struct wayland_image_capture_source {
+    struct wl_list link;
+    struct wl_resource *resource;
+    Wayland_Image_Capture_Source_Kind kind;
+    Output *output;
+    Managed_Window *window;
+    bool valid;
+} Wayland_Image_Capture_Source;
+
+typedef struct wayland_image_copy_capture_session Wayland_Image_Copy_Capture_Session;
+typedef struct wayland_image_copy_capture_cursor_session Wayland_Image_Copy_Capture_Cursor_Session;
+typedef struct wayland_image_copy_capture_frame Wayland_Image_Copy_Capture_Frame;
+
+struct wayland_image_copy_capture_session {
+    struct wl_list link;
+    struct wl_resource *resource;
+    Wayland_Image_Copy_Capture_Cursor_Session *cursor_session;
+    Wayland_Image_Copy_Capture_Frame *active_frame;
+    Wayland_Image_Capture_Source_Kind kind;
+    Output *output;
+    Managed_Window *window;
+    bool paint_cursors;
+    bool stopped;
+    bool dirty;
+    bool has_captured_frame;
+    int last_advertised_width;
+    int last_advertised_height;
+};
+
+struct wayland_image_copy_capture_cursor_session {
+    struct wl_list link;
+    struct wl_resource *resource;
+    Wayland_Image_Copy_Capture_Session *capture_session;
+    bool has_capture_session;
+    Wayland_Image_Capture_Source_Kind kind;
+    Output *output;
+    Managed_Window *window;
+    bool stopped;
+    bool entered;
+    int last_position_x;
+    int last_position_y;
+    int last_hotspot_x;
+    int last_hotspot_y;
+};
+
+struct wayland_image_copy_capture_frame {
+    struct wl_list link;
+    struct wl_resource *resource;
+    Wayland_Image_Copy_Capture_Session *session;
+    struct wl_resource *buffer_resource;
+    struct wl_listener buffer_destroy_listener;
+    bool has_buffer_destroy_listener;
+    struct wl_event_source *capture_idle_source;
+    bool has_buffer_damage;
+    bool captured;
+    bool finished;
+};
 
 typedef struct wayland_region_data {
     Rectangle_Integer rectangles[MAXIMUM_REGION_RECTANGLES];
@@ -349,6 +431,8 @@ struct wayland_xdg_toplevel {
 
     char title[256];
     char application_id[256];
+    bool has_title;
+    bool has_application_id;
 
     int minimum_width;
     int minimum_height;
@@ -816,6 +900,10 @@ struct wayland_state {
     struct wl_global *single_pixel_buffer_manager_global;
     struct wl_global *content_type_manager_global;
     struct wl_global *idle_notifier_global;
+    struct wl_global *foreign_toplevel_list_global;
+    struct wl_global *output_image_capture_source_manager_global;
+    struct wl_global *foreign_toplevel_image_capture_source_manager_global;
+    struct wl_global *image_copy_capture_manager_global;
     struct wl_global *seat_global;
     struct wl_global *data_device_manager_global;
 
@@ -842,12 +930,19 @@ struct wayland_state {
     struct wl_list drm_syncobj_timelines;
     struct wl_list session_locks;
     struct wl_list idle_notifications;
+    struct wl_list foreign_toplevel_lists;
+    struct wl_list foreign_toplevel_handles;
+    struct wl_list image_capture_sources;
+    struct wl_list image_copy_capture_sessions;
+    struct wl_list image_copy_capture_cursor_sessions;
+    struct wl_list image_copy_capture_frames;
     struct wl_list output_clients;
     struct wl_list data_devices;
     struct wl_list data_sources;
     struct wl_list data_offers;
 
     u64 activation_token_counter;
+    u64 foreign_toplevel_identifier_counter;
 
     u32 seat_capabilities;
     u32 pressed_keys[MAXIMUM_PRESSED_KEYS];

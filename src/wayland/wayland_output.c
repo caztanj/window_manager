@@ -130,11 +130,13 @@ void wayland_output_notify_mode_changed(Output *output) {
     }
 
     wayland_session_lock_handle_output_resized(output);
+    wayland_image_copy_capture_handle_output_resized(output);
 }
 
 void wayland_output_remove(Output *output) {
     if (output == NULL) return;
 
+    wayland_image_capture_source_handle_output_removed(output);
     wayland_session_lock_handle_output_removed(output);
     wayland_presentation_discard_output_feedbacks(output);
 

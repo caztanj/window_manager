@@ -880,6 +880,7 @@ static void wayland_surface_apply_state(Wayland_Surface *surface, Wayland_Surfac
         wayland_session_lock_surface_handle_commit(surface);
     }
 
+    wayland_image_copy_capture_handle_surface_committed(surface);
     backend_schedule_all_outputs();
 }
 

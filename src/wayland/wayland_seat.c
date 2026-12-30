@@ -248,6 +248,7 @@ static void wayland_pointer_set_cursor_request(struct wl_client *client, struct 
         wayland_state->cursor_surface   = NULL;
         wayland_state->cursor_hotspot_x = 0;
         wayland_state->cursor_hotspot_y = 0;
+        wayland_image_copy_capture_handle_cursor_changed();
         backend_schedule_all_outputs();
         return;
     }
@@ -258,6 +259,7 @@ static void wayland_pointer_set_cursor_request(struct wl_client *client, struct 
     wayland_state->cursor_hotspot_x = hotspot_x;
     wayland_state->cursor_hotspot_y = hotspot_y;
 
+    wayland_image_copy_capture_handle_cursor_changed();
     backend_schedule_all_outputs();
 }
 

@@ -543,6 +543,7 @@ static void input_clamp_pointer_to_output(void) {
 
 static void input_update_pointer_position_internal(u32 time_milliseconds) {
     input_clamp_pointer_to_output();
+    wayland_image_copy_capture_handle_cursor_changed();
 
     if (wayland_session_lock_is_locked()) {
         float64 surface_x        = 0.0;
@@ -1635,6 +1636,7 @@ void window_manager_handle_output_frame(Output *output) {
     }
 
     wayland_send_frame_callbacks((u32)(now_nanoseconds / 1000000ULL));
+    wayland_image_copy_capture_handle_output_frame(output);
 
     if (animations_active) {
         backend_schedule_all_outputs();

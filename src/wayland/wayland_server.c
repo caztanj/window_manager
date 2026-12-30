@@ -34,6 +34,12 @@ bool wayland_server_initialize(void) {
     wl_list_init(&wayland_state->drm_syncobj_timelines);
     wl_list_init(&wayland_state->session_locks);
     wl_list_init(&wayland_state->idle_notifications);
+    wl_list_init(&wayland_state->foreign_toplevel_lists);
+    wl_list_init(&wayland_state->foreign_toplevel_handles);
+    wl_list_init(&wayland_state->image_capture_sources);
+    wl_list_init(&wayland_state->image_copy_capture_sessions);
+    wl_list_init(&wayland_state->image_copy_capture_cursor_sessions);
+    wl_list_init(&wayland_state->image_copy_capture_frames);
     wl_list_init(&wayland_state->output_clients);
     wl_list_init(&wayland_state->data_devices);
     wl_list_init(&wayland_state->data_sources);
@@ -120,6 +126,21 @@ bool wayland_server_initialize(void) {
         return false;
     }
 
+    if (!wayland_foreign_toplevel_initialize()) {
+        fprintf(stderr, "Error: failed to initialize ext_foreign_toplevel_list_v1\n");
+        return false;
+    }
+
+    if (!wayland_image_capture_source_initialize()) {
+        fprintf(stderr, "Error: failed to initialize ext_image_capture_source_v1\n");
+        return false;
+    }
+
+    if (!wayland_image_copy_capture_initialize()) {
+        fprintf(stderr, "Error: failed to initialize ext_image_copy_capture_manager_v1\n");
+        return false;
+    }
+
     wayland_state->clock_timer_source = wl_event_loop_add_timer(wayland_state->event_loop, wayland_clock_timer_callback, NULL);
 
     if (wayland_state->clock_timer_source != NULL) {
@@ -151,6 +172,9 @@ void wayland_server_shutdown(void) {
     }
 
     wayland_dmabuf_shutdown();
+    wayland_image_copy_capture_shutdown();
+    wayland_image_capture_source_shutdown();
+    wayland_foreign_toplevel_shutdown();
     wayland_idle_notify_shutdown();
     wayland_single_pixel_buffer_shutdown();
     wayland_drm_syncobj_shutdown();

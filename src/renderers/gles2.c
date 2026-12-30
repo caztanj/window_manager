@@ -844,6 +844,291 @@ static void gles2_render_scene(const Scene_Command_Buffer *command_buffer, int v
     glBindBuffer(GL_ARRAY_BUFFER, 0);
 }
 
+static bool gles2_render_scene_to_shm(const Scene_Command_Buffer *command_buffer, void *pixels, int width, int height, int stride, u32 wayland_shm_format) {
+    Gles2_Renderer_State *state = gles2_state;
+
+    if (state == NULL || command_buffer == NULL || pixels == NULL || width <= 0 || height <= 0 || stride < width * 4) {
+        return false;
+    }
+
+    bool swap_red_blue = false;
+    bool force_opaque  = false;
+
+    if (wayland_shm_format == WL_SHM_FORMAT_ARGB8888) {
+        swap_red_blue = true;
+    } else if (wayland_shm_format == WL_SHM_FORMAT_XRGB8888) {
+        swap_red_blue = true;
+        force_opaque  = true;
+    } else if (wayland_shm_format == WL_SHM_FORMAT_ABGR8888) {
+        swap_red_blue = false;
+    } else if (wayland_shm_format == WL_SHM_FORMAT_XBGR8888) {
+        swap_red_blue = false;
+        force_opaque  = true;
+    } else {
+        return false;
+    }
+
+    GLuint color_texture = 0;
+    GLuint framebuffer   = 0;
+
+    glGenTextures(1, &color_texture);
+    glBindTexture(GL_TEXTURE_2D, color_texture);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
+    glBindTexture(GL_TEXTURE_2D, 0);
+
+    glGenFramebuffers(1, &framebuffer);
+    glBindFramebuffer(GL_FRAMEBUFFER, framebuffer);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, color_texture, 0);
+
+    if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        glDeleteFramebuffers(1, &framebuffer);
+        glDeleteTextures(1, &color_texture);
+        return false;
+    }
+
+    gles2_render_scene(command_buffer, width, height);
+
+    s64 row_bytes      = (s64)width * 4;
+    u8 *readback_bytes = memory_allocate_uninitialized(temporary_allocator, row_bytes * (s64)height);
+
+    glPixelStorei(GL_PACK_ALIGNMENT, 1);
+    glReadPixels(0, 0, width, height, GL_RGBA, GL_UNSIGNED_BYTE, readback_bytes);
+
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    glDeleteFramebuffers(1, &framebuffer);
+    glDeleteTextures(1, &color_texture);
+
+    u8 *destination_bytes = pixels;
+
+    for (int y = 0; y < height; y++) {
+        const u8 *source_row = readback_bytes + (size_t)(height - 1 - y) * (size_t)row_bytes;
+        u8 *destination_row  = destination_bytes + (size_t)y * (size_t)stride;
+
+        for (int x = 0; x < width; x++) {
+            u8 red   = source_row[x * 4 + 0];
+            u8 green = source_row[x * 4 + 1];
+            u8 blue  = source_row[x * 4 + 2];
+            u8 alpha = force_opaque ? 255 : source_row[x * 4 + 3];
+
+            if (swap_red_blue) {
+                destination_row[x * 4 + 0] = blue;
+                destination_row[x * 4 + 1] = green;
+                destination_row[x * 4 + 2] = red;
+                destination_row[x * 4 + 3] = alpha;
+            } else {
+                destination_row[x * 4 + 0] = red;
+                destination_row[x * 4 + 1] = green;
+                destination_row[x * 4 + 2] = blue;
+                destination_row[x * 4 + 3] = alpha;
+            }
+        }
+    }
+
+    return true;
+}
+
+static bool gles2_render_scene_to_dmabuf(const Scene_Command_Buffer *command_buffer, const Wayland_Dmabuf_Buffer *buffer) {
+    Gles2_Renderer_State *state = gles2_state;
+
+    if (state == NULL || command_buffer == NULL || buffer == NULL) return false;
+    if (state->create_egl_image == NULL || state->destroy_egl_image == NULL || state->bind_egl_image_to_texture == NULL) {
+        return false;
+    }
+
+    if (buffer->width <= 0 || buffer->height <= 0 || buffer->plane_count <= 0 || buffer->plane_count > MAXIMUM_DMABUF_PLANES) {
+        return false;
+    }
+
+    if (drm_format_is_yuv(buffer->format)) {
+        return false;
+    }
+
+    GLuint source_texture     = 0;
+    GLuint source_framebuffer = 0;
+
+    glGenTextures(1, &source_texture);
+    glBindTexture(GL_TEXTURE_2D, source_texture);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, buffer->width, buffer->height, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
+    glBindTexture(GL_TEXTURE_2D, 0);
+
+    glGenFramebuffers(1, &source_framebuffer);
+    glBindFramebuffer(GL_FRAMEBUFFER, source_framebuffer);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, source_texture, 0);
+
+    if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        glDeleteFramebuffers(1, &source_framebuffer);
+        glDeleteTextures(1, &source_texture);
+        return false;
+    }
+
+    gles2_render_scene(command_buffer, buffer->width, buffer->height);
+
+    static const EGLint plane_fd_attributes[MAXIMUM_DMABUF_PLANES] = {
+        EGL_DMA_BUF_PLANE0_FD_EXT,
+        EGL_DMA_BUF_PLANE1_FD_EXT,
+        EGL_DMA_BUF_PLANE2_FD_EXT,
+        EGL_DMA_BUF_PLANE3_FD_EXT,
+    };
+
+    static const EGLint plane_offset_attributes[MAXIMUM_DMABUF_PLANES] = {
+        EGL_DMA_BUF_PLANE0_OFFSET_EXT,
+        EGL_DMA_BUF_PLANE1_OFFSET_EXT,
+        EGL_DMA_BUF_PLANE2_OFFSET_EXT,
+        EGL_DMA_BUF_PLANE3_OFFSET_EXT,
+    };
+
+    static const EGLint plane_pitch_attributes[MAXIMUM_DMABUF_PLANES] = {
+        EGL_DMA_BUF_PLANE0_PITCH_EXT,
+        EGL_DMA_BUF_PLANE1_PITCH_EXT,
+        EGL_DMA_BUF_PLANE2_PITCH_EXT,
+        EGL_DMA_BUF_PLANE3_PITCH_EXT,
+    };
+
+    static const EGLint plane_modifier_low_attributes[MAXIMUM_DMABUF_PLANES] = {
+        EGL_DMA_BUF_PLANE0_MODIFIER_LO_EXT,
+        EGL_DMA_BUF_PLANE1_MODIFIER_LO_EXT,
+        EGL_DMA_BUF_PLANE2_MODIFIER_LO_EXT,
+        EGL_DMA_BUF_PLANE3_MODIFIER_LO_EXT,
+    };
+
+    static const EGLint plane_modifier_high_attributes[MAXIMUM_DMABUF_PLANES] = {
+        EGL_DMA_BUF_PLANE0_MODIFIER_HI_EXT,
+        EGL_DMA_BUF_PLANE1_MODIFIER_HI_EXT,
+        EGL_DMA_BUF_PLANE2_MODIFIER_HI_EXT,
+        EGL_DMA_BUF_PLANE3_MODIFIER_HI_EXT,
+    };
+
+    EGLint attributes[64];
+    int attribute_index = 0;
+
+    attributes[attribute_index++] = EGL_WIDTH;
+    attributes[attribute_index++] = buffer->width;
+    attributes[attribute_index++] = EGL_HEIGHT;
+    attributes[attribute_index++] = buffer->height;
+    attributes[attribute_index++] = EGL_LINUX_DRM_FOURCC_EXT;
+    attributes[attribute_index++] = (EGLint)buffer->format;
+
+    for (int i = 0; i < buffer->plane_count; i++) {
+        attributes[attribute_index++] = plane_fd_attributes[i];
+        attributes[attribute_index++] = buffer->file_descriptors[i];
+        attributes[attribute_index++] = plane_offset_attributes[i];
+        attributes[attribute_index++] = (EGLint)buffer->offsets[i];
+        attributes[attribute_index++] = plane_pitch_attributes[i];
+        attributes[attribute_index++] = (EGLint)buffer->strides[i];
+
+        if (buffer->modifiers[i] != DRM_FORMAT_MOD_INVALID) {
+            attributes[attribute_index++] = plane_modifier_low_attributes[i];
+            attributes[attribute_index++] = (EGLint)(buffer->modifiers[i] & 0xFFFFFFFFULL);
+            attributes[attribute_index++] = plane_modifier_high_attributes[i];
+            attributes[attribute_index++] = (EGLint)(buffer->modifiers[i] >> 32);
+        }
+    }
+
+    attributes[attribute_index++] = EGL_NONE;
+
+    EGLImageKHR destination_image = state->create_egl_image(state->egl_display, EGL_NO_CONTEXT, EGL_LINUX_DMA_BUF_EXT, NULL, attributes);
+
+    if (destination_image == EGL_NO_IMAGE_KHR) {
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        glDeleteFramebuffers(1, &source_framebuffer);
+        glDeleteTextures(1, &source_texture);
+        return false;
+    }
+
+    GLuint destination_texture     = 0;
+    GLuint destination_framebuffer = 0;
+
+    glGenTextures(1, &destination_texture);
+    glBindTexture(GL_TEXTURE_2D, destination_texture);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+
+    while (glGetError() != GL_NO_ERROR) {
+    }
+
+    state->bind_egl_image_to_texture(GL_TEXTURE_2D, destination_image);
+
+    if (glGetError() != GL_NO_ERROR) {
+        glBindTexture(GL_TEXTURE_2D, 0);
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        glDeleteTextures(1, &destination_texture);
+        state->destroy_egl_image(state->egl_display, destination_image);
+        glDeleteFramebuffers(1, &source_framebuffer);
+        glDeleteTextures(1, &source_texture);
+        return false;
+    }
+
+    glBindTexture(GL_TEXTURE_2D, 0);
+    glGenFramebuffers(1, &destination_framebuffer);
+    glBindFramebuffer(GL_FRAMEBUFFER, destination_framebuffer);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, destination_texture, 0);
+
+    if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        glDeleteFramebuffers(1, &destination_framebuffer);
+        glDeleteTextures(1, &destination_texture);
+        state->destroy_egl_image(state->egl_display, destination_image);
+        glDeleteFramebuffers(1, &source_framebuffer);
+        glDeleteTextures(1, &source_texture);
+        return false;
+    }
+
+    Scene_Command blit_commands[2] = {
+        {
+            .kind  = SCENE_COMMAND_CLEAR,
+            .color = { 0.0f, 0.0f, 0.0f, 0.0f },
+        },
+        {
+            .kind             = SCENE_COMMAND_SURFACE_TEXTURE,
+            .rectangle        = { 0.0f, 0.0f, (float32)buffer->width, (float32)buffer->height },
+            .source_rectangle = { 0.0f, 0.0f, 1.0f, 1.0f },
+            .opacity          = 1.0f,
+            .buffer_transform = WL_OUTPUT_TRANSFORM_NORMAL,
+            .texture          = {
+                .texture_id    = source_texture,
+                .target        = GL_TEXTURE_2D,
+                .width         = buffer->width,
+                .height        = buffer->height,
+                .y_inverted    = true,
+                .swap_red_blue = false,
+                .force_opaque  = drm_format_is_opaque(buffer->format),
+                .valid         = true,
+            },
+        },
+    };
+    Scene_Command_Buffer blit_buffer = {
+        .commands = {
+            .data     = blit_commands,
+            .count    = 2,
+            .capacity = 2,
+        },
+    };
+
+    gles2_render_scene(&blit_buffer, buffer->width, buffer->height);
+    glFinish();
+
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    glDeleteFramebuffers(1, &destination_framebuffer);
+    glDeleteTextures(1, &destination_texture);
+    state->destroy_egl_image(state->egl_display, destination_image);
+    glDeleteFramebuffers(1, &source_framebuffer);
+    glDeleteTextures(1, &source_texture);
+
+    return true;
+}
+
 static bool gles2_wait_sync_file(int sync_file_descriptor) {
 #ifdef EGL_SYNC_NATIVE_FENCE_ANDROID
     Gles2_Renderer_State *state = gles2_state;
@@ -926,6 +1211,8 @@ static const Renderer gles2_renderer = {
     .query_dmabuf_formats     = gles2_query_dmabuf_formats,
     .get_drm_render_node_path = gles2_get_drm_render_node_path,
     .render_scene             = gles2_render_scene,
+    .render_scene_to_shm      = gles2_render_scene_to_shm,
+    .render_scene_to_dmabuf   = gles2_render_scene_to_dmabuf,
     .wait_sync_file           = gles2_wait_sync_file,
     .create_release_sync_file = gles2_create_release_sync_file,
 };

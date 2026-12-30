@@ -1260,6 +1260,11 @@ static void wayland_xdg_toplevel_set_title_request(struct wl_client *client, str
 
     Wayland_Xdg_Toplevel *toplevel = wl_resource_get_user_data(resource);
     snprintf(toplevel->title, sizeof(toplevel->title), "%s", (title != NULL) ? title : "");
+    toplevel->has_title = true;
+
+    if (toplevel->window != NULL && toplevel->window->mapped) {
+        wayland_foreign_toplevel_notify_title_changed(toplevel->window);
+    }
 }
 
 static void wayland_xdg_toplevel_set_app_id_request(struct wl_client *client, struct wl_resource *resource, const char *application_id) {
@@ -1267,6 +1272,11 @@ static void wayland_xdg_toplevel_set_app_id_request(struct wl_client *client, st
 
     Wayland_Xdg_Toplevel *toplevel = wl_resource_get_user_data(resource);
     snprintf(toplevel->application_id, sizeof(toplevel->application_id), "%s", (application_id != NULL) ? application_id : "");
+    toplevel->has_application_id = true;
+
+    if (toplevel->window != NULL && toplevel->window->mapped) {
+        wayland_foreign_toplevel_notify_application_id_changed(toplevel->window);
+    }
 }
 
 static void wayland_xdg_toplevel_show_window_menu_request(struct wl_client *client, struct wl_resource *resource, struct wl_resource *seat_resource, uint32_t serial, int32_t x, int32_t y) {

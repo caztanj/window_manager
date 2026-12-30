@@ -18,6 +18,7 @@ struct managed_window {
 
     Wayland_Xdg_Toplevel *toplevel;
     Wayland_Surface *surface;
+    char foreign_identifier[33];
 
     /* Logical layout state (source of truth for window management and configure events). */
     Rectangle_Integer logical_geometry;
@@ -371,6 +372,7 @@ void window_map(Managed_Window *window) {
     }
 
     window_reconfigure_all_mapped();
+    wayland_foreign_toplevel_notify_mapped(window);
     backend_schedule_all_outputs();
 }
 
@@ -378,6 +380,8 @@ void window_unmap(Managed_Window *window) {
     if (window == NULL || !window->mapped) return;
 
     window->mapped = false;
+    wayland_foreign_toplevel_notify_closed(window);
+    wayland_image_capture_source_handle_window_closed(window);
 
     if (window->surface != NULL) {
         wayland_seat_clear_surface_focus(window->surface);
@@ -411,8 +415,13 @@ void window_destroy(Managed_Window *window) {
 
     if (window->mapped) {
         window_unmap(window);
-    } else if (window->surface != NULL) {
-        wayland_seat_clear_surface_focus(window->surface);
+    } else {
+        if (window->surface != NULL) {
+            wayland_seat_clear_surface_focus(window->surface);
+        }
+
+        wayland_foreign_toplevel_notify_closed(window);
+        wayland_image_capture_source_handle_window_closed(window);
     }
 
     int index = window_find_index(window);

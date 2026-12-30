@@ -190,6 +190,7 @@ static void wayland_session_lock_restore_normal_session(void) {
 
     wayland_seat_update_pointer_focus(NULL, 0.0, 0.0);
     wayland_tablet_clear_all_tool_focus();
+    wayland_image_copy_capture_mark_all_dirty();
 
     Managed_Window *focused = window_get_focused();
 
@@ -459,6 +460,7 @@ static void wayland_session_lock_destroy_handler(struct wl_resource *resource) {
             wayland_seat_update_pointer_focus(NULL, 0.0, 0.0);
             wayland_seat_send_touch_cancel();
             wayland_tablet_clear_all_tool_focus();
+            wayland_image_copy_capture_mark_all_dirty();
             backend_schedule_all_outputs();
         }
     }
@@ -621,6 +623,7 @@ static void wayland_session_lock_manager_lock_request(struct wl_client *client, 
     wayland_seat_update_pointer_focus(NULL, 0.0, 0.0);
     wayland_tablet_clear_all_tool_focus();
     window_reconfigure_all_mapped();
+    wayland_image_copy_capture_mark_all_dirty();
 
     for (int i = 0; i < backend_state->outputs.count; i++) {
         Output *output = backend_state->outputs.data[i];

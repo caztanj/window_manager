@@ -308,7 +308,7 @@ void scene_emit_active_popups(Scene_Command_Buffer *buffer) {
     }
 }
 
-void scene_build_for_output(Output *output, Scene_Command_Buffer *output_buffer) {
+void scene_build_for_output_with_options(Output *output, Scene_Command_Buffer *output_buffer, bool include_cursor) {
     output_buffer->commands = array_scene_command_new_with_allocator(temporary_allocator);
 
     if (output == NULL) return;
@@ -316,7 +316,7 @@ void scene_build_for_output(Output *output, Scene_Command_Buffer *output_buffer)
     if (wayland_session_lock_is_locked()) {
         wayland_session_lock_emit_to_scene(output, output_buffer);
 
-        if (!wayland_state->session_lock_abandoned) {
+        if (include_cursor && !wayland_state->session_lock_abandoned) {
             float32 cursor_x = 0.0f;
             float32 cursor_y = 0.0f;
 
@@ -330,11 +330,14 @@ void scene_build_for_output(Output *output, Scene_Command_Buffer *output_buffer)
     if (lock_screen_is_locked()) {
         lock_screen_emit_to_scene(output, output_buffer);
 
-        float32 cursor_x = 0.0f;
-        float32 cursor_y = 0.0f;
+        if (include_cursor) {
+            float32 cursor_x = 0.0f;
+            float32 cursor_y = 0.0f;
 
-        input_get_pointer_position(&cursor_x, &cursor_y);
-        scene_emit_cursor(output_buffer, cursor_x, cursor_y);
+            input_get_pointer_position(&cursor_x, &cursor_y);
+            scene_emit_cursor(output_buffer, cursor_x, cursor_y);
+        }
+
         return;
     }
 
@@ -397,9 +400,143 @@ void scene_build_for_output(Output *output, Scene_Command_Buffer *output_buffer)
         launcher_emit_to_scene(output, output_buffer);
     }
 
-    float32 cursor_x = 0.0f;
-    float32 cursor_y = 0.0f;
+    if (include_cursor) {
+        float32 cursor_x = 0.0f;
+        float32 cursor_y = 0.0f;
 
-    input_get_pointer_position(&cursor_x, &cursor_y);
-    scene_emit_cursor(output_buffer, cursor_x, cursor_y);
+        input_get_pointer_position(&cursor_x, &cursor_y);
+        scene_emit_cursor(output_buffer, cursor_x, cursor_y);
+    }
+}
+
+void scene_build_for_output(Output *output, Scene_Command_Buffer *output_buffer) {
+    scene_build_for_output_with_options(output, output_buffer, true);
+}
+
+bool scene_get_window_capture_geometry(Managed_Window *window, float32 *output_origin_x, float32 *output_origin_y, int *output_width, int *output_height) {
+    if (window == NULL || !window->mapped || window->surface == NULL) return false;
+
+    int width  = window->surface->has_window_geometry ? window->surface->window_geometry.width : window->surface->width;
+    int height = window->surface->has_window_geometry ? window->surface->window_geometry.height : window->surface->height;
+
+    if (width <= 0) width = window->logical_geometry.width;
+    if (height <= 0) height = window->logical_geometry.height;
+
+    width  = MAX(1, width);
+    height = MAX(1, height);
+
+    float32 border_width            = (window->mode == WINDOW_MODE_FULLSCREEN || window->mode == WINDOW_MODE_MAXIMIZED) ? 0.0f : (float32)settings.border_width;
+    Rectangle_Float outer_rectangle = window->has_visual_geometry_initialized ? window->visual_geometry : rectangle_float_from_integer(window->logical_geometry);
+    Rectangle_Float content         = rectangle_float_inset(outer_rectangle, border_width);
+    float32 origin_x                = content.x;
+    float32 origin_y                = content.y;
+
+    if (window->mode == WINDOW_MODE_FULLSCREEN) {
+        if ((float32)width < content.width) {
+            origin_x += (content.width - (float32)width) * 0.5f;
+        }
+
+        if ((float32)height < content.height) {
+            origin_y += (content.height - (float32)height) * 0.5f;
+        }
+    }
+
+    if (output_origin_x != NULL) *output_origin_x = origin_x;
+    if (output_origin_y != NULL) *output_origin_y = origin_y;
+    if (output_width != NULL) *output_width = width;
+    if (output_height != NULL) *output_height = height;
+
+    return true;
+}
+
+bool scene_build_for_window(Managed_Window *window, Scene_Command_Buffer *output_buffer, bool include_cursor, int *output_width, int *output_height) {
+    output_buffer->commands = array_scene_command_new_with_allocator(temporary_allocator);
+
+    float32 origin_x = 0.0f;
+    float32 origin_y = 0.0f;
+    int width        = 0;
+    int height       = 0;
+
+    if (!scene_get_window_capture_geometry(window, &origin_x, &origin_y, &width, &height)) {
+        return false;
+    }
+
+    if (output_width != NULL) *output_width = width;
+    if (output_height != NULL) *output_height = height;
+
+    if (session_is_locked()) {
+        scene_push_command(output_buffer, (Scene_Command) {
+            .kind  = SCENE_COMMAND_CLEAR,
+            .color = color_rgba_from_hex_u32(0x000000FF),
+        });
+        return true;
+    }
+
+    scene_push_command(output_buffer, (Scene_Command) {
+        .kind  = SCENE_COMMAND_CLEAR,
+        .color = { 0.0f, 0.0f, 0.0f, 0.0f },
+    });
+
+    scene_emit_surface_tree(output_buffer, window->surface, 0.0f, 0.0f, 1.0f);
+
+    if (include_cursor && window->workspace_index == window_state->active_workspace_index) {
+        float32 pointer_x = 0.0f;
+        float32 pointer_y = 0.0f;
+
+        input_get_pointer_position(&pointer_x, &pointer_y);
+
+        float32 local_x = pointer_x - origin_x;
+        float32 local_y = pointer_y - origin_y;
+
+        if (local_x >= -64.0f && local_y >= -64.0f && local_x <= (float32)width + 64.0f && local_y <= (float32)height + 64.0f) {
+            scene_emit_cursor(output_buffer, local_x, local_y);
+        }
+    }
+
+    return true;
+}
+
+void scene_get_cursor_capture_info(int *output_width, int *output_height, int *output_hotspot_x, int *output_hotspot_y) {
+    Wayland_Surface *cursor_surface = wayland_state->cursor_surface;
+
+    if (scene_surface_has_content(cursor_surface)) {
+        if (output_width != NULL) *output_width = MAX(1, cursor_surface->width);
+        if (output_height != NULL) *output_height = MAX(1, cursor_surface->height);
+        if (output_hotspot_x != NULL) *output_hotspot_x = wayland_state->cursor_hotspot_x;
+        if (output_hotspot_y != NULL) *output_hotspot_y = wayland_state->cursor_hotspot_y;
+        return;
+    }
+
+    if (output_width != NULL) *output_width = 16;
+    if (output_height != NULL) *output_height = 16;
+    if (output_hotspot_x != NULL) *output_hotspot_x = 1;
+    if (output_hotspot_y != NULL) *output_hotspot_y = 0;
+}
+
+void scene_build_for_cursor(Scene_Command_Buffer *output_buffer, int *output_width, int *output_height) {
+    output_buffer->commands = array_scene_command_new_with_allocator(temporary_allocator);
+
+    int width     = 16;
+    int height    = 16;
+    int hotspot_x = 1;
+    int hotspot_y = 0;
+
+    scene_get_cursor_capture_info(&width, &height, &hotspot_x, &hotspot_y);
+
+    if (output_width != NULL) *output_width = width;
+    if (output_height != NULL) *output_height = height;
+
+    scene_push_command(output_buffer, (Scene_Command) {
+        .kind  = SCENE_COMMAND_CLEAR,
+        .color = { 0.0f, 0.0f, 0.0f, 0.0f },
+    });
+
+    Wayland_Surface *cursor_surface = wayland_state->cursor_surface;
+
+    if (scene_surface_has_content(cursor_surface)) {
+        scene_emit_single_surface(output_buffer, cursor_surface, 0.0f, 0.0f, 1.0f);
+        return;
+    }
+
+    scene_emit_default_cursor(output_buffer, (float32)hotspot_x, (float32)hotspot_y);
 }

@@ -6,6 +6,8 @@ typedef void (*Renderer_Destroy_Texture_Procedure)(Renderer_Texture *texture);
 typedef void (*Renderer_Query_Dmabuf_Formats_Procedure)(Array_Dmabuf_Format_Modifier *output_formats);
 typedef const char *(*Renderer_Get_Drm_Render_Node_Path_Procedure)(void);
 typedef void (*Renderer_Render_Scene_Procedure)(const Scene_Command_Buffer *command_buffer, int viewport_width, int viewport_height);
+typedef bool (*Renderer_Render_Scene_To_Shm_Procedure)(const Scene_Command_Buffer *command_buffer, void *pixels, int width, int height, int stride, u32 wayland_shm_format);
+typedef bool (*Renderer_Render_Scene_To_Dmabuf_Procedure)(const Scene_Command_Buffer *command_buffer, const Wayland_Dmabuf_Buffer *buffer);
 typedef bool (*Renderer_Wait_Sync_File_Procedure)(int sync_file_descriptor);
 typedef int (*Renderer_Create_Release_Sync_File_Procedure)(void);
 
@@ -19,6 +21,8 @@ struct renderer {
     Renderer_Query_Dmabuf_Formats_Procedure query_dmabuf_formats;
     Renderer_Get_Drm_Render_Node_Path_Procedure get_drm_render_node_path;
     Renderer_Render_Scene_Procedure render_scene;
+    Renderer_Render_Scene_To_Shm_Procedure render_scene_to_shm;
+    Renderer_Render_Scene_To_Dmabuf_Procedure render_scene_to_dmabuf;
     Renderer_Wait_Sync_File_Procedure wait_sync_file;
     Renderer_Create_Release_Sync_File_Procedure create_release_sync_file;
 };
@@ -93,6 +97,18 @@ void renderer_render_scene(const Scene_Command_Buffer *command_buffer, int viewp
     if (active_renderer == NULL || active_renderer->render_scene == NULL) return;
 
     active_renderer->render_scene(command_buffer, viewport_width, viewport_height);
+}
+
+bool renderer_render_scene_to_shm(const Scene_Command_Buffer *command_buffer, void *pixels, int width, int height, int stride, u32 wayland_shm_format) {
+    if (active_renderer == NULL || active_renderer->render_scene_to_shm == NULL) return false;
+
+    return active_renderer->render_scene_to_shm(command_buffer, pixels, width, height, stride, wayland_shm_format);
+}
+
+bool renderer_render_scene_to_dmabuf(const Scene_Command_Buffer *command_buffer, const Wayland_Dmabuf_Buffer *buffer) {
+    if (active_renderer == NULL || active_renderer->render_scene_to_dmabuf == NULL) return false;
+
+    return active_renderer->render_scene_to_dmabuf(command_buffer, buffer);
 }
 
 bool renderer_wait_sync_file(int sync_file_descriptor) {

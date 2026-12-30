@@ -408,6 +408,7 @@ void lock_screen_lock(void) {
     wayland_seat_update_pointer_focus(NULL, 0.0, 0.0);
     wayland_tablet_clear_all_tool_focus();
     window_reconfigure_all_mapped();
+    wayland_image_copy_capture_mark_all_dirty();
 
     backend_schedule_all_outputs();
 }
@@ -428,6 +429,7 @@ void lock_screen_unlock(void) {
     }
 
     window_reconfigure_all_mapped();
+    wayland_image_copy_capture_mark_all_dirty();
     backend_schedule_all_outputs();
 }
 

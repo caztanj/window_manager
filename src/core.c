@@ -153,6 +153,19 @@ u32 wayland_content_type_resolve_for_output(Output *output);
 void wayland_idle_notify_activity(void);
 void wayland_idle_notify_set_inhibited(bool inhibited);
 bool wayland_idle_notify_is_inhibited(void);
+void wayland_foreign_toplevel_notify_mapped(Managed_Window *window);
+void wayland_foreign_toplevel_notify_title_changed(Managed_Window *window);
+void wayland_foreign_toplevel_notify_application_id_changed(Managed_Window *window);
+void wayland_foreign_toplevel_notify_closed(Managed_Window *window);
+void wayland_image_capture_source_handle_output_removed(Output *output);
+void wayland_image_capture_source_handle_window_closed(Managed_Window *window);
+void wayland_image_copy_capture_handle_output_removed(Output *output);
+void wayland_image_copy_capture_handle_output_resized(Output *output);
+void wayland_image_copy_capture_handle_output_frame(Output *output);
+void wayland_image_copy_capture_handle_window_closed(Managed_Window *window);
+void wayland_image_copy_capture_handle_surface_committed(Wayland_Surface *surface);
+void wayland_image_copy_capture_handle_cursor_changed(void);
+void wayland_image_copy_capture_mark_all_dirty(void);
 bool launcher_is_open(void);
 void launcher_close(void);
 void launcher_emit_to_scene(Output *output, Scene_Command_Buffer *output_buffer);
@@ -183,6 +196,9 @@ bool launcher_update_scroll_animation(float64 delta_seconds);
 #include "wayland/wayland_drm_syncobj.c"
 #include "wayland/wayland_session_lock.c"
 #include "wayland/wayland_idle_notify.c"
+#include "wayland/wayland_foreign_toplevel.c"
+#include "wayland/wayland_image_capture_source.c"
+#include "wayland/wayland_image_copy_capture.c"
 #include "wayland/wayland_server.c"
 
 #include "renderers/gles2.c"
