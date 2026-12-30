@@ -650,6 +650,7 @@ static void input_update_pointer_position_internal(u32 time_milliseconds) {
                 }
             }
 
+            wayland_image_copy_capture_mark_all_dirty();
             backend_schedule_all_outputs();
             return;
         }

@@ -142,24 +142,40 @@ static bool wayland_image_copy_capture_software_render_to_shm(const Scene_Comman
     return true;
 }
 
-static bool wayland_image_copy_capture_get_session_dimensions(Wayland_Image_Copy_Capture_Session *session, int *output_width, int *output_height) {
-    if (session == NULL || session->stopped) return false;
+static bool wayland_image_copy_capture_is_renderable_dmabuf_format_modifier(u32 format, u64 modifier) {
+    if (drm_format_is_yuv(format)) {
+        return false;
+    }
 
-    if (session->kind == WAYLAND_IMAGE_CAPTURE_SOURCE_KIND_OUTPUT) {
-        if (session->output == NULL || !session->output->enabled) return false;
+    for (int i = 0; i < wayland_state->dmabuf_formats.count; i++) {
+        Dmabuf_Format_Modifier entry = wayland_state->dmabuf_formats.data[i];
 
-        if (output_width != NULL) *output_width = MAX(1, session->output->width);
-        if (output_height != NULL) *output_height = MAX(1, session->output->height);
+        if (entry.format == format && entry.modifier == modifier && !entry.external_only) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+static bool wayland_image_copy_capture_get_target_dimensions(Wayland_Image_Capture_Source_Kind kind, Output *output, Managed_Window *window, bool stopped, int *output_width, int *output_height) {
+    if (stopped) return false;
+
+    if (kind == WAYLAND_IMAGE_CAPTURE_SOURCE_KIND_OUTPUT) {
+        if (output == NULL || !output->enabled) return false;
+
+        if (output_width != NULL) *output_width = MAX(1, output->width);
+        if (output_height != NULL) *output_height = MAX(1, output->height);
         return true;
     }
 
-    if (session->kind == WAYLAND_IMAGE_CAPTURE_SOURCE_KIND_TOPLEVEL) {
-        if (session->window == NULL || !session->window->mapped) return false;
+    if (kind == WAYLAND_IMAGE_CAPTURE_SOURCE_KIND_TOPLEVEL) {
+        if (window == NULL || !window->mapped) return false;
 
-        return scene_get_window_capture_geometry(session->window, NULL, NULL, output_width, output_height);
+        return scene_get_window_capture_geometry(window, NULL, NULL, output_width, output_height);
     }
 
-    if (session->kind == WAYLAND_IMAGE_CAPTURE_SOURCE_KIND_CURSOR) {
+    if (kind == WAYLAND_IMAGE_CAPTURE_SOURCE_KIND_CURSOR) {
         scene_get_cursor_capture_info(output_width, output_height, NULL, NULL);
         return true;
     }
@@ -167,18 +183,42 @@ static bool wayland_image_copy_capture_get_session_dimensions(Wayland_Image_Copy
     return false;
 }
 
+static bool wayland_image_copy_capture_get_session_dimensions(Wayland_Image_Copy_Capture_Session *session, int *output_width, int *output_height) {
+    if (session == NULL) return false;
+
+    return wayland_image_copy_capture_get_target_dimensions(session->kind, session->output, session->window, session->stopped, output_width, output_height);
+}
+
 static void wayland_image_copy_capture_send_dmabuf_constraints(struct wl_resource *session_resource) {
     if (session_resource == NULL || active_renderer == NULL) return;
 
-    const char *render_node_path = renderer_get_drm_render_node_path();
+    bool has_renderable_format = false;
 
-    if (render_node_path == NULL || render_node_path[0] == '\0') return;
+    for (int i = 0; i < wayland_state->dmabuf_formats.count; i++) {
+        Dmabuf_Format_Modifier entry = wayland_state->dmabuf_formats.data[i];
 
-    struct stat node_status;
+        if (!drm_format_is_yuv(entry.format) && !entry.external_only) {
+            has_renderable_format = true;
+            break;
+        }
+    }
 
-    if (stat(render_node_path, &node_status) != 0) return;
+    if (!has_renderable_format) return;
 
-    dev_t device_identifier = node_status.st_rdev;
+    dev_t device_identifier = (dev_t)wayland_state->dmabuf_main_device_id;
+
+    if (device_identifier == 0) {
+        const char *render_node_path = renderer_get_drm_render_node_path();
+
+        if (render_node_path == NULL || render_node_path[0] == '\0') return;
+
+        struct stat node_status;
+
+        if (stat(render_node_path, &node_status) != 0) return;
+
+        device_identifier = node_status.st_rdev;
+    }
+
     struct wl_array device_array;
     wl_array_init(&device_array);
 
@@ -194,14 +234,16 @@ static void wayland_image_copy_capture_send_dmabuf_constraints(struct wl_resourc
     wl_array_release(&device_array);
 
     for (int i = 0; i < wayland_state->dmabuf_formats.count; i++) {
-        u32 format = wayland_state->dmabuf_formats.data[i].format;
+        Dmabuf_Format_Modifier candidate = wayland_state->dmabuf_formats.data[i];
 
-        if (drm_format_is_yuv(format)) continue;
+        if (drm_format_is_yuv(candidate.format) || candidate.external_only) continue;
 
         bool already_sent = false;
 
         for (int previous_index = 0; previous_index < i; previous_index++) {
-            if (wayland_state->dmabuf_formats.data[previous_index].format == format) {
+            Dmabuf_Format_Modifier previous = wayland_state->dmabuf_formats.data[previous_index];
+
+            if (previous.format == candidate.format && !drm_format_is_yuv(previous.format) && !previous.external_only) {
                 already_sent = true;
                 break;
             }
@@ -213,17 +255,19 @@ static void wayland_image_copy_capture_send_dmabuf_constraints(struct wl_resourc
         wl_array_init(&modifiers_array);
 
         for (int modifier_index = i; modifier_index < wayland_state->dmabuf_formats.count; modifier_index++) {
-            if (wayland_state->dmabuf_formats.data[modifier_index].format != format) continue;
+            Dmabuf_Format_Modifier entry = wayland_state->dmabuf_formats.data[modifier_index];
+
+            if (entry.format != candidate.format || entry.external_only) continue;
 
             u64 *modifier_entry = wl_array_add(&modifiers_array, sizeof(u64));
 
             if (modifier_entry != NULL) {
-                *modifier_entry = wayland_state->dmabuf_formats.data[modifier_index].modifier;
+                *modifier_entry = entry.modifier;
             }
         }
 
         if (modifiers_array.size > 0) {
-            ext_image_copy_capture_session_v1_send_dmabuf_format(session_resource, format, &modifiers_array);
+            ext_image_copy_capture_session_v1_send_dmabuf_format(session_resource, candidate.format, &modifiers_array);
         }
 
         wl_array_release(&modifiers_array);
@@ -280,8 +324,8 @@ static void wayland_image_copy_capture_frame_fail(Wayland_Image_Copy_Capture_Fra
     ext_image_copy_capture_frame_v1_send_failed(frame->resource, reason);
 }
 
-static bool wayland_image_copy_capture_validate_buffer(Wayland_Image_Copy_Capture_Session *session, struct wl_resource *buffer_resource, int expected_width, int expected_height) {
-    if (session == NULL || buffer_resource == NULL || expected_width <= 0 || expected_height <= 0) {
+static bool wayland_image_copy_capture_validate_buffer(struct wl_resource *buffer_resource, int expected_width, int expected_height) {
+    if (buffer_resource == NULL || expected_width <= 0 || expected_height <= 0) {
         return false;
     }
 
@@ -304,9 +348,8 @@ static bool wayland_image_copy_capture_validate_buffer(Wayland_Image_Copy_Captur
     if (dmabuf_buffer != NULL && active_renderer != NULL) {
         return dmabuf_buffer->width == expected_width &&
                dmabuf_buffer->height == expected_height &&
-               !drm_format_is_yuv(dmabuf_buffer->format) &&
                dmabuf_buffer->plane_count > 0 &&
-               wayland_dmabuf_is_format_modifier_supported(dmabuf_buffer->format, dmabuf_buffer->modifiers[0]);
+               wayland_image_copy_capture_is_renderable_dmabuf_format_modifier(dmabuf_buffer->format, dmabuf_buffer->modifiers[0]);
     }
 
     return false;
@@ -322,8 +365,9 @@ static void wayland_image_copy_capture_frame_execute(void *user_data) {
     if (frame->finished || frame->resource == NULL) return;
 
     Wayland_Image_Copy_Capture_Session *session = frame->session;
+    bool stopped                                = (session != NULL) ? session->stopped : frame->source_stopped;
 
-    if (session == NULL || session->stopped) {
+    if (stopped) {
         wayland_image_copy_capture_frame_fail(frame, EXT_IMAGE_COPY_CAPTURE_FRAME_V1_FAILURE_REASON_STOPPED);
         return;
     }
@@ -333,21 +377,31 @@ static void wayland_image_copy_capture_frame_execute(void *user_data) {
         return;
     }
 
+    Wayland_Image_Capture_Source_Kind kind = (session != NULL) ? session->kind : frame->kind;
+    Output *output                         = (session != NULL) ? session->output : frame->output;
+    Managed_Window *window                 = (session != NULL) ? session->window : frame->window;
+    bool paint_cursors                     = (session != NULL) ? session->paint_cursors : frame->paint_cursors;
+    int advertised_width                   = (session != NULL) ? session->last_advertised_width : frame->expected_width;
+    int advertised_height                  = (session != NULL) ? session->last_advertised_height : frame->expected_height;
+
     int expected_width  = 0;
     int expected_height = 0;
 
-    if (!wayland_image_copy_capture_get_session_dimensions(session, &expected_width, &expected_height)) {
+    if (!wayland_image_copy_capture_get_target_dimensions(kind, output, window, stopped, &expected_width, &expected_height)) {
         wayland_image_copy_capture_frame_fail(frame, EXT_IMAGE_COPY_CAPTURE_FRAME_V1_FAILURE_REASON_STOPPED);
         return;
     }
 
-    if (expected_width != session->last_advertised_width || expected_height != session->last_advertised_height) {
-        wayland_image_copy_capture_send_constraints(session);
+    if (expected_width != advertised_width || expected_height != advertised_height) {
+        if (session != NULL) {
+            wayland_image_copy_capture_send_constraints(session);
+        }
+
         wayland_image_copy_capture_frame_fail(frame, EXT_IMAGE_COPY_CAPTURE_FRAME_V1_FAILURE_REASON_BUFFER_CONSTRAINTS);
         return;
     }
 
-    if (!wayland_image_copy_capture_validate_buffer(session, frame->buffer_resource, expected_width, expected_height)) {
+    if (!wayland_image_copy_capture_validate_buffer(frame->buffer_resource, expected_width, expected_height)) {
         wayland_image_copy_capture_frame_fail(frame, EXT_IMAGE_COPY_CAPTURE_FRAME_V1_FAILURE_REASON_BUFFER_CONSTRAINTS);
         return;
     }
@@ -356,14 +410,14 @@ static void wayland_image_copy_capture_frame_execute(void *user_data) {
     int rendered_width                  = expected_width;
     int rendered_height                 = expected_height;
 
-    if (session->kind == WAYLAND_IMAGE_CAPTURE_SOURCE_KIND_OUTPUT) {
-        scene_build_for_output_with_options(session->output, &command_buffer, session->paint_cursors);
-    } else if (session->kind == WAYLAND_IMAGE_CAPTURE_SOURCE_KIND_TOPLEVEL) {
-        if (!scene_build_for_window(session->window, &command_buffer, session->paint_cursors, &rendered_width, &rendered_height)) {
+    if (kind == WAYLAND_IMAGE_CAPTURE_SOURCE_KIND_OUTPUT) {
+        scene_build_for_output_with_options(output, &command_buffer, paint_cursors);
+    } else if (kind == WAYLAND_IMAGE_CAPTURE_SOURCE_KIND_TOPLEVEL) {
+        if (!scene_build_for_window(window, &command_buffer, paint_cursors, &rendered_width, &rendered_height)) {
             wayland_image_copy_capture_frame_fail(frame, EXT_IMAGE_COPY_CAPTURE_FRAME_V1_FAILURE_REASON_STOPPED);
             return;
         }
-    } else if (session->kind == WAYLAND_IMAGE_CAPTURE_SOURCE_KIND_CURSOR) {
+    } else if (kind == WAYLAND_IMAGE_CAPTURE_SOURCE_KIND_CURSOR) {
         scene_build_for_cursor(&command_buffer, &rendered_width, &rendered_height);
     } else {
         wayland_image_copy_capture_frame_fail(frame, EXT_IMAGE_COPY_CAPTURE_FRAME_V1_FAILURE_REASON_STOPPED);
@@ -375,9 +429,9 @@ static void wayland_image_copy_capture_frame_execute(void *user_data) {
 
     if (shm_buffer != NULL) {
         wl_shm_buffer_begin_access(shm_buffer);
-        int buffer_stride  = wl_shm_buffer_get_stride(shm_buffer);
-        u32 buffer_format  = wl_shm_buffer_get_format(shm_buffer);
-        void *pixels       = wl_shm_buffer_get_data(shm_buffer);
+        int buffer_stride = wl_shm_buffer_get_stride(shm_buffer);
+        u32 buffer_format = wl_shm_buffer_get_format(shm_buffer);
+        void *pixels      = wl_shm_buffer_get_data(shm_buffer);
 
         if (active_renderer != NULL) {
             render_succeeded = renderer_render_scene_to_shm(&command_buffer, pixels, rendered_width, rendered_height, buffer_stride, buffer_format);
@@ -410,21 +464,30 @@ static void wayland_image_copy_capture_frame_execute(void *user_data) {
     ext_image_copy_capture_frame_v1_send_presentation_time(frame->resource, timestamp_sec_high, timestamp_sec_low, timestamp_nsec);
     ext_image_copy_capture_frame_v1_send_ready(frame->resource);
 
-    frame->finished             = true;
-    session->has_captured_frame = true;
-    session->dirty              = false;
+    frame->finished = true;
+
+    if (session != NULL) {
+        session->has_captured_frame = true;
+        session->dirty              = false;
+    }
+}
+
+static void wayland_image_copy_capture_schedule_frame(Wayland_Image_Copy_Capture_Frame *frame) {
+    if (frame == NULL || !frame->captured || frame->finished || frame->capture_idle_source != NULL || wayland_state->event_loop == NULL) {
+        return;
+    }
+
+    bool stopped = (frame->session != NULL) ? frame->session->stopped : frame->source_stopped;
+
+    if (stopped) return;
+
+    frame->capture_idle_source = wl_event_loop_add_idle(wayland_state->event_loop, wayland_image_copy_capture_frame_execute, frame);
 }
 
 static void wayland_image_copy_capture_schedule_frame_if_ready(Wayland_Image_Copy_Capture_Session *session) {
     if (session == NULL || session->stopped || session->active_frame == NULL) return;
 
-    Wayland_Image_Copy_Capture_Frame *frame = session->active_frame;
-
-    if (!frame->captured || frame->finished || frame->capture_idle_source != NULL || wayland_state->event_loop == NULL) {
-        return;
-    }
-
-    frame->capture_idle_source = wl_event_loop_add_idle(wayland_state->event_loop, wayland_image_copy_capture_frame_execute, frame);
+    wayland_image_copy_capture_schedule_frame(session->active_frame);
 }
 
 static void wayland_image_copy_capture_mark_session_dirty(Wayland_Image_Copy_Capture_Session *session) {
@@ -546,33 +609,51 @@ static void wayland_image_copy_capture_frame_capture_request(struct wl_client *c
     frame->captured = true;
 
     Wayland_Image_Copy_Capture_Session *session = frame->session;
+    bool stopped                                = (session != NULL) ? session->stopped : frame->source_stopped;
 
-    if (session == NULL || session->stopped) {
+    if (stopped) {
         wayland_image_copy_capture_frame_fail(frame, EXT_IMAGE_COPY_CAPTURE_FRAME_V1_FAILURE_REASON_STOPPED);
         return;
     }
 
+    Wayland_Image_Capture_Source_Kind kind = (session != NULL) ? session->kind : frame->kind;
+    Output *output                         = (session != NULL) ? session->output : frame->output;
+    Managed_Window *window                 = (session != NULL) ? session->window : frame->window;
+    int advertised_width                   = (session != NULL) ? session->last_advertised_width : frame->expected_width;
+    int advertised_height                  = (session != NULL) ? session->last_advertised_height : frame->expected_height;
+    bool had_captured_frame                = (session != NULL) ? session->has_captured_frame : frame->session_had_captured_frame;
+    bool is_dirty                          = (session != NULL) ? session->dirty : false;
+
     int expected_width  = 0;
     int expected_height = 0;
 
-    if (!wayland_image_copy_capture_get_session_dimensions(session, &expected_width, &expected_height)) {
-        wayland_image_copy_capture_stop_session(session);
+    if (!wayland_image_copy_capture_get_target_dimensions(kind, output, window, stopped, &expected_width, &expected_height)) {
+        if (session != NULL) {
+            wayland_image_copy_capture_stop_session(session);
+        } else {
+            frame->source_stopped = true;
+            wayland_image_copy_capture_frame_fail(frame, EXT_IMAGE_COPY_CAPTURE_FRAME_V1_FAILURE_REASON_STOPPED);
+        }
+
         return;
     }
 
-    if (expected_width != session->last_advertised_width || expected_height != session->last_advertised_height) {
-        wayland_image_copy_capture_send_constraints(session);
+    if (expected_width != advertised_width || expected_height != advertised_height) {
+        if (session != NULL) {
+            wayland_image_copy_capture_send_constraints(session);
+        }
+
         wayland_image_copy_capture_frame_fail(frame, EXT_IMAGE_COPY_CAPTURE_FRAME_V1_FAILURE_REASON_BUFFER_CONSTRAINTS);
         return;
     }
 
-    if (!wayland_image_copy_capture_validate_buffer(session, frame->buffer_resource, expected_width, expected_height)) {
+    if (!wayland_image_copy_capture_validate_buffer(frame->buffer_resource, expected_width, expected_height)) {
         wayland_image_copy_capture_frame_fail(frame, EXT_IMAGE_COPY_CAPTURE_FRAME_V1_FAILURE_REASON_BUFFER_CONSTRAINTS);
         return;
     }
 
-    if (!session->has_captured_frame || frame->has_buffer_damage || session->dirty) {
-        wayland_image_copy_capture_schedule_frame_if_ready(session);
+    if (!had_captured_frame || frame->has_buffer_damage || is_dirty) {
+        wayland_image_copy_capture_schedule_frame(frame);
     }
 }
 
@@ -592,10 +673,14 @@ static void wayland_image_copy_capture_session_destroy_handler(struct wl_resourc
         Wayland_Image_Copy_Capture_Frame *frame = session->active_frame;
         session->active_frame                   = NULL;
         frame->session                          = NULL;
-
-        if (frame->captured && !frame->finished) {
-            wayland_image_copy_capture_frame_fail(frame, EXT_IMAGE_COPY_CAPTURE_FRAME_V1_FAILURE_REASON_STOPPED);
-        }
+        frame->kind                             = session->kind;
+        frame->output                           = session->output;
+        frame->window                           = session->window;
+        frame->paint_cursors                    = session->paint_cursors;
+        frame->source_stopped                   = session->stopped;
+        frame->session_had_captured_frame       = session->has_captured_frame;
+        frame->expected_width                   = session->last_advertised_width;
+        frame->expected_height                  = session->last_advertised_height;
     }
 
     if (session->cursor_session != NULL && session->cursor_session->capture_session == session) {
@@ -627,6 +712,14 @@ static void wayland_image_copy_capture_session_create_frame_request(struct wl_cl
     Wayland_Image_Copy_Capture_Frame *frame = memory_allocate(default_allocator, sizeof(Wayland_Image_Copy_Capture_Frame));
     frame->resource                         = frame_resource;
     frame->session                          = session;
+    frame->kind                             = session->kind;
+    frame->output                           = session->output;
+    frame->window                           = session->window;
+    frame->paint_cursors                    = session->paint_cursors;
+    frame->source_stopped                   = session->stopped;
+    frame->session_had_captured_frame       = session->has_captured_frame;
+    frame->expected_width                   = session->last_advertised_width;
+    frame->expected_height                  = session->last_advertised_height;
     session->active_frame                   = frame;
 
     wl_list_insert(&wayland_state->image_copy_capture_frames, &frame->link);
@@ -925,6 +1018,19 @@ void wayland_image_copy_capture_handle_output_removed(Output *output) {
             }
         }
     }
+
+    Wayland_Image_Copy_Capture_Frame *frame = NULL;
+
+    wl_list_for_each(frame, &wayland_state->image_copy_capture_frames, link) {
+        if (frame->session == NULL && frame->kind == WAYLAND_IMAGE_CAPTURE_SOURCE_KIND_OUTPUT && frame->output == output) {
+            frame->output         = NULL;
+            frame->source_stopped = true;
+
+            if (frame->captured && !frame->finished) {
+                wayland_image_copy_capture_frame_fail(frame, EXT_IMAGE_COPY_CAPTURE_FRAME_V1_FAILURE_REASON_STOPPED);
+            }
+        }
+    }
 }
 
 void wayland_image_copy_capture_handle_output_resized(Output *output) {
@@ -939,6 +1045,15 @@ void wayland_image_copy_capture_handle_output_resized(Output *output) {
         }
     }
 
+    Wayland_Image_Copy_Capture_Frame *frame = NULL;
+
+    wl_list_for_each(frame, &wayland_state->image_copy_capture_frames, link) {
+        if (frame->session == NULL && !frame->source_stopped && frame->captured && !frame->finished &&
+            frame->kind == WAYLAND_IMAGE_CAPTURE_SOURCE_KIND_OUTPUT && frame->output == output) {
+            wayland_image_copy_capture_schedule_frame(frame);
+        }
+    }
+
     wayland_image_copy_capture_handle_cursor_changed();
 }
 
@@ -950,6 +1065,15 @@ void wayland_image_copy_capture_handle_output_frame(Output *output) {
     wl_list_for_each(session, &wayland_state->image_copy_capture_sessions, link) {
         if (!session->stopped && session->kind == WAYLAND_IMAGE_CAPTURE_SOURCE_KIND_OUTPUT && session->output == output) {
             wayland_image_copy_capture_mark_session_dirty(session);
+        }
+    }
+
+    Wayland_Image_Copy_Capture_Frame *frame = NULL;
+
+    wl_list_for_each(frame, &wayland_state->image_copy_capture_frames, link) {
+        if (frame->session == NULL && !frame->source_stopped && frame->captured && !frame->finished &&
+            frame->kind == WAYLAND_IMAGE_CAPTURE_SOURCE_KIND_OUTPUT && frame->output == output) {
+            wayland_image_copy_capture_schedule_frame(frame);
         }
     }
 }
@@ -980,6 +1104,19 @@ void wayland_image_copy_capture_handle_window_closed(Managed_Window *window) {
 
             if (cursor_session->capture_session != NULL) {
                 wayland_image_copy_capture_stop_session(cursor_session->capture_session);
+            }
+        }
+    }
+
+    Wayland_Image_Copy_Capture_Frame *frame = NULL;
+
+    wl_list_for_each(frame, &wayland_state->image_copy_capture_frames, link) {
+        if (frame->session == NULL && frame->kind == WAYLAND_IMAGE_CAPTURE_SOURCE_KIND_TOPLEVEL && frame->window == window) {
+            frame->window         = NULL;
+            frame->source_stopped = true;
+
+            if (frame->captured && !frame->finished) {
+                wayland_image_copy_capture_frame_fail(frame, EXT_IMAGE_COPY_CAPTURE_FRAME_V1_FAILURE_REASON_STOPPED);
             }
         }
     }
@@ -1033,6 +1170,19 @@ void wayland_image_copy_capture_handle_surface_committed(Wayland_Surface *surfac
             wayland_image_copy_capture_mark_session_dirty(session);
         }
     }
+
+    Wayland_Image_Copy_Capture_Frame *frame = NULL;
+
+    wl_list_for_each(frame, &wayland_state->image_copy_capture_frames, link) {
+        if (frame->session != NULL || frame->source_stopped || !frame->captured || frame->finished) continue;
+
+        if (frame->kind == WAYLAND_IMAGE_CAPTURE_SOURCE_KIND_OUTPUT) {
+            wayland_image_copy_capture_schedule_frame(frame);
+        } else if (frame->kind == WAYLAND_IMAGE_CAPTURE_SOURCE_KIND_TOPLEVEL && frame->window != NULL &&
+                   wayland_image_copy_capture_surface_belongs_to_tree(frame->window->surface, surface, 0)) {
+            wayland_image_copy_capture_schedule_frame(frame);
+        }
+    }
 }
 
 void wayland_image_copy_capture_handle_cursor_changed(void) {
@@ -1063,6 +1213,16 @@ void wayland_image_copy_capture_handle_cursor_changed(void) {
             wayland_image_copy_capture_mark_session_dirty(session);
         }
     }
+
+    Wayland_Image_Copy_Capture_Frame *frame = NULL;
+
+    wl_list_for_each(frame, &wayland_state->image_copy_capture_frames, link) {
+        if (frame->session != NULL || frame->source_stopped || !frame->captured || frame->finished) continue;
+
+        if (frame->kind == WAYLAND_IMAGE_CAPTURE_SOURCE_KIND_CURSOR || frame->paint_cursors) {
+            wayland_image_copy_capture_schedule_frame(frame);
+        }
+    }
 }
 
 void wayland_image_copy_capture_mark_all_dirty(void) {
@@ -1073,6 +1233,14 @@ void wayland_image_copy_capture_mark_all_dirty(void) {
     wl_list_for_each(session, &wayland_state->image_copy_capture_sessions, link) {
         if (!session->stopped) {
             wayland_image_copy_capture_mark_session_dirty(session);
+        }
+    }
+
+    Wayland_Image_Copy_Capture_Frame *frame = NULL;
+
+    wl_list_for_each(frame, &wayland_state->image_copy_capture_frames, link) {
+        if (frame->session == NULL && !frame->source_stopped && frame->captured && !frame->finished) {
+            wayland_image_copy_capture_schedule_frame(frame);
         }
     }
 

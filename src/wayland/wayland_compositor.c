@@ -901,7 +901,10 @@ static void wayland_surface_destroy_handler(struct wl_resource *resource) {
     }
 
     if (wayland_state->cursor_surface == surface) {
-        wayland_state->cursor_surface = NULL;
+        wayland_state->cursor_surface   = NULL;
+        wayland_state->cursor_hotspot_x = 0;
+        wayland_state->cursor_hotspot_y = 0;
+        wayland_image_copy_capture_handle_cursor_changed();
     }
 
     if (wayland_state->drag_icon == surface) {

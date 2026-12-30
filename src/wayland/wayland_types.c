@@ -209,6 +209,14 @@ struct wayland_image_copy_capture_frame {
     struct wl_list link;
     struct wl_resource *resource;
     Wayland_Image_Copy_Capture_Session *session;
+    Wayland_Image_Capture_Source_Kind kind;
+    Output *output;
+    Managed_Window *window;
+    bool paint_cursors;
+    bool source_stopped;
+    bool session_had_captured_frame;
+    int expected_width;
+    int expected_height;
     struct wl_resource *buffer_resource;
     struct wl_listener buffer_destroy_listener;
     bool has_buffer_destroy_listener;

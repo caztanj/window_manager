@@ -749,6 +749,7 @@ void window_switch_workspace(int workspace_index) {
     Managed_Window *fallback = window_find_fallback_focus(target_index, NULL);
     window_focus(fallback);
     window_reconfigure_all_mapped();
+    wayland_image_copy_capture_mark_all_dirty();
     backend_schedule_all_outputs();
 }
 
@@ -776,6 +777,7 @@ void window_move_focused_to_workspace(int workspace_index) {
     Managed_Window *fallback = window_find_fallback_focus(previous_workspace, focused);
     window_focus(fallback);
     window_reconfigure_all_mapped();
+    wayland_image_copy_capture_mark_all_dirty();
     backend_schedule_all_outputs();
 }
 
