@@ -403,6 +403,7 @@ void lock_screen_lock(void) {
     wayland_xdg_dismiss_popups();
     wayland_seat_set_keyboard_focus(NULL);
     wayland_seat_update_pointer_focus(NULL, 0.0, 0.0);
+    window_reconfigure_all_mapped();
 
     backend_schedule_all_outputs();
 }
@@ -422,6 +423,7 @@ void lock_screen_unlock(void) {
         wayland_seat_set_keyboard_focus(focused->surface);
     }
 
+    window_reconfigure_all_mapped();
     backend_schedule_all_outputs();
 }
 

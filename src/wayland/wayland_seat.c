@@ -518,6 +518,40 @@ void wayland_seat_clear_surface_focus(Wayland_Surface *surface) {
     }
 }
 
+static void wayland_seat_record_input_serial(struct wl_client *client, u32 serial, bool is_pointer_button) {
+    if (client == NULL) return;
+
+    int write_index = wayland_state->recent_input_serial_write_index;
+
+    wayland_state->recent_input_serials[write_index] = (Wayland_Input_Serial_Entry) {
+        .serial            = serial,
+        .client            = client,
+        .is_pointer_button = is_pointer_button,
+    };
+
+    wayland_state->recent_input_serial_write_index = (write_index + 1) % MAXIMUM_RECENT_INPUT_SERIALS;
+
+    if (wayland_state->recent_input_serial_count < MAXIMUM_RECENT_INPUT_SERIALS) {
+        wayland_state->recent_input_serial_count += 1;
+    }
+}
+
+bool wayland_seat_validate_input_serial(struct wl_client *client, struct wl_resource *seat_resource, u32 serial) {
+    if (client == NULL || seat_resource == NULL) return false;
+
+    if (wl_resource_get_client(seat_resource) != client) return false;
+
+    for (int i = 0; i < wayland_state->recent_input_serial_count; i++) {
+        Wayland_Input_Serial_Entry entry = wayland_state->recent_input_serials[i];
+
+        if (entry.client == client && entry.serial == serial) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 void wayland_seat_send_key(u32 time_milliseconds, u32 evdev_keycode, bool pressed) {
     Wayland_Surface *focus = wayland_state->keyboard_focus;
 
@@ -527,6 +561,10 @@ void wayland_seat_send_key(u32 time_milliseconds, u32 evdev_keycode, bool presse
     Wayland_Keyboard_Client *keyboard = NULL;
     u32 serial                        = wayland_next_serial();
     u32 state                         = pressed ? WL_KEYBOARD_KEY_STATE_PRESSED : WL_KEYBOARD_KEY_STATE_RELEASED;
+
+    if (pressed) {
+        wayland_seat_record_input_serial(client, serial, false);
+    }
 
     wl_list_for_each(keyboard, &wayland_state->keyboard_clients, link) {
         if (wl_resource_get_client(keyboard->resource) == client) {
@@ -582,6 +620,10 @@ void wayland_seat_send_pointer_button(u32 time_milliseconds, u32 button_code, bo
     Wayland_Pointer_Client *pointer = NULL;
     u32 serial                      = wayland_next_serial();
     u32 state                       = pressed ? WL_POINTER_BUTTON_STATE_PRESSED : WL_POINTER_BUTTON_STATE_RELEASED;
+
+    if (pressed) {
+        wayland_seat_record_input_serial(client, serial, true);
+    }
 
     wl_list_for_each(pointer, &wayland_state->pointer_clients, link) {
         if (wl_resource_get_client(pointer->resource) == client) {

@@ -12,9 +12,11 @@ static int wayland_clock_timer_callback(void *user_data) {
 
 bool wayland_server_initialize(void) {
     wl_list_init(&wayland_state->surfaces);
+    wl_list_init(&wayland_state->xdg_clients);
     wl_list_init(&wayland_state->xdg_surfaces);
     wl_list_init(&wayland_state->xdg_toplevels);
     wl_list_init(&wayland_state->xdg_popups);
+    wl_list_init(&wayland_state->grabbed_popups);
     wl_list_init(&wayland_state->keyboard_clients);
     wl_list_init(&wayland_state->pointer_clients);
     wl_list_init(&wayland_state->data_devices);

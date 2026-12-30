@@ -1,3 +1,4 @@
+bool wayland_xdg_surface_validate_commit(Wayland_Xdg_Surface *xdg_surface, bool attaching_non_null_buffer);
 void wayland_xdg_surface_handle_commit(Wayland_Xdg_Surface *xdg_surface);
 void wayland_xdg_surface_handle_surface_destroy(Wayland_Surface *surface);
 void wayland_seat_clear_surface_focus(Wayland_Surface *surface);
@@ -68,7 +69,7 @@ static void wayland_surface_destroy_handler(struct wl_resource *resource) {
         wayland_state->cursor_surface = NULL;
     }
 
-    if (surface->role == WAYLAND_SURFACE_ROLE_XDG_TOPLEVEL || surface->role == WAYLAND_SURFACE_ROLE_XDG_POPUP) {
+    if (surface->xdg_surface != NULL) {
         wayland_xdg_surface_handle_surface_destroy(surface);
     }
 
@@ -183,6 +184,14 @@ static void wayland_surface_commit_request(struct wl_client *client, struct wl_r
 
     Wayland_Surface *surface = wl_resource_get_user_data(resource);
 
+    if (surface->xdg_surface != NULL) {
+        bool attaching_non_null_buffer = surface->pending.has_new_buffer && surface->pending.buffer_resource != NULL;
+
+        if (!wayland_xdg_surface_validate_commit(surface->xdg_surface, attaching_non_null_buffer)) {
+            return;
+        }
+    }
+
     if (surface->pending.buffer_scale > 0) {
         surface->buffer_scale = surface->pending.buffer_scale;
     }
@@ -279,12 +288,8 @@ static void wayland_surface_commit_request(struct wl_client *client, struct wl_r
         subsurface->position_y = subsurface->pending_position_y;
     }
 
-    if (surface->role == WAYLAND_SURFACE_ROLE_XDG_TOPLEVEL || surface->role == WAYLAND_SURFACE_ROLE_XDG_POPUP) {
-        Wayland_Xdg_Surface *xdg_surface = surface->role_object;
-
-        if (xdg_surface != NULL) {
-            wayland_xdg_surface_handle_commit(xdg_surface);
-        }
+    if (surface->xdg_surface != NULL) {
+        wayland_xdg_surface_handle_commit(surface->xdg_surface);
     }
 
     backend_schedule_all_outputs();

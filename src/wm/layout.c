@@ -29,6 +29,10 @@ static void layout_apply_window_geometry(Managed_Window *window, Rectangle_Integ
 
     bool activated = (window->id == window_state->focused_window_id);
     wayland_xdg_toplevel_send_configure_for_window(window, activated);
+
+    if (window->toplevel != NULL) {
+        wayland_xdg_reconstrain_reactive_popups_for_toplevel(window->toplevel);
+    }
 }
 
 void layout_arrange_workspace(Output *output, int workspace_index) {
@@ -36,13 +40,6 @@ void layout_arrange_workspace(Output *output, int workspace_index) {
 
     int clamped_index    = clamp_integer(workspace_index, 0, settings.workspace_count - 1);
     Workspace *workspace = &window_state->workspaces[clamped_index];
-
-    Rectangle_Integer output_rectangle = {
-        .x      = 0,
-        .y      = 0,
-        .width  = MAX(1, output->width),
-        .height = MAX(1, output->height),
-    };
 
     Rectangle_Integer work_area = layout_get_usable_work_area(output);
 
@@ -54,7 +51,17 @@ void layout_arrange_workspace(Output *output, int workspace_index) {
         if (!window->mapped || window->workspace_index != clamped_index) continue;
 
         if (window->mode == WINDOW_MODE_FULLSCREEN) {
+            Output *target_output = (window->fullscreen_output != NULL) ? window->fullscreen_output : output;
+            Rectangle_Integer output_rectangle = {
+                .x      = 0,
+                .y      = 0,
+                .width  = MAX(1, target_output->width),
+                .height = MAX(1, target_output->height),
+            };
+
             layout_apply_window_geometry(window, output_rectangle);
+        } else if (window->mode == WINDOW_MODE_MAXIMIZED) {
+            layout_apply_window_geometry(window, work_area);
         } else if (window->mode == WINDOW_MODE_FLOATING) {
             if (!window->floating_geometry_initialized) {
                 int default_width  = MAX(200, (work_area.width * 2) / 3);
@@ -71,6 +78,7 @@ void layout_arrange_workspace(Output *output, int workspace_index) {
 
             Rectangle_Integer floating = window->saved_floating_geometry;
 
+            window_clamp_floating_size(window, floating.width, floating.height, &floating.width, &floating.height);
             floating.width  = clamp_integer(floating.width, 64, work_area.width);
             floating.height = clamp_integer(floating.height, 64, work_area.height);
             floating.x      = clamp_integer(floating.x, work_area.x, work_area.x + work_area.width - floating.width);

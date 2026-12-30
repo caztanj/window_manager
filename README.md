@@ -98,7 +98,7 @@ Protocols advertised by the compositor:
 | Core (`wayland`) | `wl_seat` | 7 | Pointer and keyboard (XKB v1 keymap, repeat info on v4+, pointer frame on v5+); no touch |
 | Core (`wayland`) | `wl_data_device_manager` | 3 | Clipboard selection (`wl_data_device`, `wl_data_source`, `wl_data_offer`); drag-and-drop is a no-op |
 | Core (`wayland`) | `wl_output` | 4 | Output geometry, mode, scale (v2+), name (v4+), and `done` (v2+) |
-| `xdg-shell` | `xdg_wm_base` | 5 | `xdg_surface`, `xdg_toplevel`, `xdg_popup`, `xdg_positioner` (`set_parent`, `show_window_menu`, `set_minimized` are no-ops) |
+| `xdg-shell` | `xdg_wm_base` | 6 | `xdg_surface`, `xdg_toplevel`, `xdg_popup`, `xdg_positioner` (`wm_capabilities`, `configure_bounds`, `suspended`, `set_parent`, maximized/fullscreen/resizing states, constraint-adjusted popups, `reposition`, reactive popups, popup grabs, `ping`/`pong`; `show_window_menu` and `set_minimized` are unadvertised) |
 | `xdg-decoration-unstable-v1` | `zxdg_decoration_manager_v1` | 1 | Always configures server-side decorations (`server_side`) |
 | `linux-dmabuf-v1` | `zwp_linux_dmabuf_v1` | 4 | DMA-BUF import, `create`/`create_immed`, legacy format/modifier events (v1–v3), format table/tranche feedback (v4) |
 

@@ -10,6 +10,14 @@
 #include "xdg-decoration-unstable-v1-server-protocol.h"
 
 #define MAXIMUM_DMABUF_PLANES 4
+#define MAXIMUM_PENDING_XDG_CONFIGURES 64
+#define MAXIMUM_RECENT_INPUT_SERIALS 16
+
+typedef struct wayland_input_serial_entry {
+    u32 serial;
+    struct wl_client *client;
+    bool is_pointer_button;
+} Wayland_Input_Serial_Entry;
 
 typedef struct dmabuf_format_modifier {
     u32 format;
@@ -105,6 +113,7 @@ struct wayland_surface {
 
     Wayland_Surface_Role role;
     void *role_object;
+    Wayland_Xdg_Surface *xdg_surface;
 
     Wayland_Surface_State pending;
     struct wl_resource *current_buffer_resource;
@@ -128,33 +137,57 @@ struct wayland_surface {
     Rectangle_Integer window_geometry;
 };
 
-typedef struct wayland_xdg_positioner {
-    struct wl_resource *resource;
+typedef struct wayland_xdg_positioner_rules {
     int width;
     int height;
+    bool has_size;
     Rectangle_Integer anchor_rectangle;
+    bool has_anchor_rectangle;
     u32 anchor;
     u32 gravity;
     u32 constraint_adjustment;
     int offset_x;
     int offset_y;
+    bool reactive;
+    bool has_parent_size;
+    int parent_width;
+    int parent_height;
+    bool has_parent_configure;
+    u32 parent_configure_serial;
+} Wayland_Xdg_Positioner_Rules;
+
+typedef struct wayland_xdg_positioner {
+    struct wl_resource *resource;
+    Wayland_Xdg_Positioner_Rules rules;
 } Wayland_Xdg_Positioner;
 
 typedef struct wayland_xdg_client {
     struct wl_resource *resource;
     struct wl_list link;
+    int surface_count;
+    bool ping_pending;
+    bool unresponsive;
+    u32 pending_ping_serial;
+    struct wl_event_source *ping_timer_source;
 } Wayland_Xdg_Client;
 
 struct wayland_xdg_surface {
     struct wl_list link;
     struct wl_resource *resource;
     struct wl_resource *wm_base_resource;
+    Wayland_Xdg_Client *xdg_client;
     Wayland_Surface *surface;
 
     bool configured;
     bool initial_commit_done;
-    u32 last_configure_serial;
     u32 pending_configure_serial;
+    u32 sent_configure_serials[MAXIMUM_PENDING_XDG_CONFIGURES];
+    int sent_configure_serial_count;
+    bool has_acknowledged_configure;
+    u32 last_acknowledged_configure_serial;
+
+    bool has_pending_window_geometry;
+    Rectangle_Integer pending_window_geometry;
     bool has_window_geometry;
     Rectangle_Integer window_geometry;
 
@@ -169,6 +202,10 @@ struct wayland_xdg_toplevel {
     Wayland_Xdg_Surface *xdg_surface;
     Managed_Window *window;
 
+    Wayland_Xdg_Toplevel *parent;
+    struct wl_list children;
+    struct wl_list parent_link;
+
     char title[256];
     char application_id[256];
 
@@ -176,10 +213,20 @@ struct wayland_xdg_toplevel {
     int minimum_height;
     int maximum_width;
     int maximum_height;
+    int pending_minimum_width;
+    int pending_minimum_height;
+    int pending_maximum_width;
+    int pending_maximum_height;
+    bool has_pending_minimum_size;
+    bool has_pending_maximum_size;
 
     bool requested_fullscreen;
+    Output *requested_fullscreen_output;
     bool requested_maximized;
 
+    bool wm_capabilities_sent;
+    int last_configure_bounds_width;
+    int last_configure_bounds_height;
     int last_configured_width;
     int last_configured_height;
     u32 last_configured_states;
@@ -191,9 +238,12 @@ struct wayland_xdg_popup {
     Wayland_Xdg_Surface *xdg_surface;
     Wayland_Xdg_Surface *parent_xdg_surface;
 
-    Rectangle_Integer geometry;
+    Wayland_Xdg_Positioner_Rules positioner_rules;
+    Rectangle_Integer relative_geometry;
     bool mapped;
     bool grabbed;
+    bool dismissed;
+    struct wl_list grab_link;
 };
 
 typedef struct wayland_keyboard_client {
@@ -238,13 +288,19 @@ struct wayland_state {
     struct wl_global *data_device_manager_global;
 
     struct wl_list surfaces;
+    struct wl_list xdg_clients;
     struct wl_list xdg_surfaces;
     struct wl_list xdg_toplevels;
     struct wl_list xdg_popups;
+    struct wl_list grabbed_popups;
     struct wl_list keyboard_clients;
     struct wl_list pointer_clients;
     struct wl_list data_devices;
     struct wl_list data_sources;
+
+    Wayland_Input_Serial_Entry recent_input_serials[MAXIMUM_RECENT_INPUT_SERIALS];
+    int recent_input_serial_write_index;
+    int recent_input_serial_count;
 
     struct xkb_context *xkb_context;
     struct xkb_keymap *xkb_keymap;

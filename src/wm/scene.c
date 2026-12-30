@@ -44,6 +44,8 @@ void scene_push_command(Scene_Command_Buffer *buffer, Scene_Command command) {
 }
 
 void bar_emit_to_scene(Output *output, Scene_Command_Buffer *output_buffer);
+bool wayland_xdg_popup_get_global_geometry(Wayland_Xdg_Popup *popup, Rectangle_Integer *output_geometry);
+bool wayland_xdg_popup_is_on_active_workspace(Wayland_Xdg_Popup *popup);
 
 /*
  * Single frame-update hook for future animations.
@@ -111,8 +113,17 @@ static void scene_emit_window(Scene_Command_Buffer *buffer, Managed_Window *wind
 
     Rectangle_Float outer_rectangle = window->visual_geometry;
     float32 opacity                 = window->visual_opacity;
-    float32 border_width            = (window->mode == WINDOW_MODE_FULLSCREEN) ? 0.0f : (float32)settings.border_width;
+    float32 border_width            = (window->mode == WINDOW_MODE_FULLSCREEN || window->mode == WINDOW_MODE_MAXIMIZED) ? 0.0f : (float32)settings.border_width;
     bool focused                    = (window->id == window_state->focused_window_id);
+
+    if (window->mode == WINDOW_MODE_FULLSCREEN) {
+        scene_push_command(buffer, (Scene_Command) {
+            .kind      = SCENE_COMMAND_SOLID_RECTANGLE,
+            .rectangle = outer_rectangle,
+            .color     = color_rgba_from_hex_u32(0x000000FF),
+            .opacity   = 1.0f,
+        });
+    }
 
     if (border_width > 0.0f) {
         Color_Rgba border_color = focused ? settings.focused_border_color : settings.unfocused_border_color;
@@ -130,12 +141,28 @@ static void scene_emit_window(Scene_Command_Buffer *buffer, Managed_Window *wind
 
     if (content_rectangle.width <= 0.0f || content_rectangle.height <= 0.0f) return;
 
+    float32 origin_x = content_rectangle.x;
+    float32 origin_y = content_rectangle.y;
+
+    if (window->mode == WINDOW_MODE_FULLSCREEN) {
+        float32 effective_width  = window->surface->has_window_geometry ? (float32)window->surface->window_geometry.width : (float32)window->surface->width;
+        float32 effective_height = window->surface->has_window_geometry ? (float32)window->surface->window_geometry.height : (float32)window->surface->height;
+
+        if (effective_width > 0.0f && effective_width < content_rectangle.width) {
+            origin_x += (content_rectangle.width - effective_width) * 0.5f;
+        }
+
+        if (effective_height > 0.0f && effective_height < content_rectangle.height) {
+            origin_y += (content_rectangle.height - effective_height) * 0.5f;
+        }
+    }
+
     scene_push_command(buffer, (Scene_Command) {
         .kind      = SCENE_COMMAND_PUSH_CLIP,
         .rectangle = content_rectangle,
     });
 
-    scene_emit_surface_tree(buffer, window->surface, content_rectangle.x, content_rectangle.y, opacity);
+    scene_emit_surface_tree(buffer, window->surface, origin_x, origin_y, opacity);
 
     scene_push_command(buffer, (Scene_Command) {
         .kind = SCENE_COMMAND_POP_CLIP,
@@ -210,8 +237,13 @@ void scene_emit_active_popups(Scene_Command_Buffer *buffer) {
 
     wl_list_for_each(popup, &wayland_state->xdg_popups, link) {
         if (!popup->mapped || popup->xdg_surface == NULL || popup->xdg_surface->surface == NULL) continue;
+        if (!wayland_xdg_popup_is_on_active_workspace(popup)) continue;
 
-        scene_emit_surface_tree(buffer, popup->xdg_surface->surface, (float32)popup->geometry.x, (float32)popup->geometry.y, 1.0f);
+        Rectangle_Integer global_geometry = { 0 };
+
+        if (!wayland_xdg_popup_get_global_geometry(popup, &global_geometry)) continue;
+
+        scene_emit_surface_tree(buffer, popup->xdg_surface->surface, (float32)global_geometry.x, (float32)global_geometry.y, 1.0f);
     }
 }
 
@@ -255,6 +287,14 @@ void scene_build_for_output(Output *output, Scene_Command_Buffer *output_buffer)
             Managed_Window *window = window_state->windows.data[i];
 
             if (window->mapped && window->workspace_index == active_workspace_index && window->mode == WINDOW_MODE_TILED) {
+                scene_emit_window(output_buffer, window);
+            }
+        }
+
+        for (int i = 0; i < window_state->windows.count; i++) {
+            Managed_Window *window = window_state->windows.data[i];
+
+            if (window->mapped && window->workspace_index == active_workspace_index && window->mode == WINDOW_MODE_MAXIMIZED) {
                 scene_emit_window(output_buffer, window);
             }
         }

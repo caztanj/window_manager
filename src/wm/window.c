@@ -1,6 +1,7 @@
 typedef enum {
     WINDOW_MODE_TILED = 0,
     WINDOW_MODE_FLOATING,
+    WINDOW_MODE_MAXIMIZED,
     WINDOW_MODE_FULLSCREEN,
 } Window_Mode;
 
@@ -9,6 +10,8 @@ struct managed_window {
     int workspace_index;
     Window_Mode mode;
     Window_Mode previous_mode_before_fullscreen;
+    Window_Mode previous_mode_before_maximized;
+    Output *fullscreen_output;
     bool mapped;
     bool closing;
     bool floating_geometry_initialized;
@@ -53,7 +56,11 @@ struct window_state {
 
 void layout_arrange_workspace(Output *output, int workspace_index);
 void wayland_xdg_toplevel_send_configure_for_window(Managed_Window *window, bool activated);
+void wayland_xdg_toplevel_send_configure_for_window_forced(Managed_Window *window, bool activated);
 void wayland_xdg_toplevel_send_close(Wayland_Xdg_Toplevel *toplevel);
+void wayland_xdg_client_ping_for_toplevel(Wayland_Xdg_Toplevel *toplevel, bool disconnect_if_unresponsive);
+void wayland_xdg_reconstrain_reactive_popups_for_toplevel(Wayland_Xdg_Toplevel *toplevel);
+bool wayland_xdg_has_active_popup_grab(void);
 void wayland_seat_set_keyboard_focus(Wayland_Surface *surface);
 void wayland_seat_clear_surface_focus(Wayland_Surface *surface);
 
@@ -140,6 +147,8 @@ Managed_Window *window_create(Wayland_Xdg_Toplevel *toplevel, Wayland_Surface *s
     window->workspace_index                 = window_state->active_workspace_index;
     window->mode                            = WINDOW_MODE_TILED;
     window->previous_mode_before_fullscreen = WINDOW_MODE_TILED;
+    window->previous_mode_before_maximized  = WINDOW_MODE_TILED;
+    window->fullscreen_output               = NULL;
     window->mapped                          = false;
     window->toplevel                        = toplevel;
     window->surface                         = surface;
@@ -156,6 +165,26 @@ Managed_Window *window_create(Wayland_Xdg_Toplevel *toplevel, Wayland_Surface *s
     return window;
 }
 
+bool window_is_suspended(const Managed_Window *window) {
+    if (window == NULL) return true;
+
+    if (lock_screen_is_locked()) return true;
+
+    if (window->workspace_index != window_state->active_workspace_index) return true;
+
+    if (window->mode != WINDOW_MODE_FULLSCREEN) {
+        for (int i = 0; i < window_state->windows.count; i++) {
+            Managed_Window *candidate = window_state->windows.data[i];
+
+            if (candidate->mapped && candidate->workspace_index == window_state->active_workspace_index && candidate->mode == WINDOW_MODE_FULLSCREEN) {
+                return true;
+            }
+        }
+    }
+
+    return false;
+}
+
 void window_reconfigure_all_in_workspace(int workspace_index) {
     for (int i = 0; i < window_state->windows.count; i++) {
         Managed_Window *window = window_state->windows.data[i];
@@ -167,11 +196,83 @@ void window_reconfigure_all_in_workspace(int workspace_index) {
     }
 }
 
+void window_reconfigure_all_mapped(void) {
+    for (int i = 0; i < window_state->windows.count; i++) {
+        Managed_Window *window = window_state->windows.data[i];
+
+        if (window->mapped) {
+            bool activated = (window->id == window_state->focused_window_id);
+            wayland_xdg_toplevel_send_configure_for_window(window, activated);
+        }
+    }
+}
+
+void window_clamp_floating_size(const Managed_Window *window, int width, int height, int *output_width, int *output_height) {
+    int clamped_width  = MAX(64, width);
+    int clamped_height = MAX(64, height);
+
+    if (window != NULL) {
+        int border_overhead = (window->mode == WINDOW_MODE_FULLSCREEN || window->mode == WINDOW_MODE_MAXIMIZED) ? 0 : (settings.border_width * 2);
+
+        if (window->minimum_width > 0) {
+            clamped_width = MAX(clamped_width, window->minimum_width + border_overhead);
+        }
+
+        if (window->minimum_height > 0) {
+            clamped_height = MAX(clamped_height, window->minimum_height + border_overhead);
+        }
+
+        if (window->maximum_width > 0) {
+            clamped_width = MIN(clamped_width, MAX(64, window->maximum_width + border_overhead));
+        }
+
+        if (window->maximum_height > 0) {
+            clamped_height = MIN(clamped_height, MAX(64, window->maximum_height + border_overhead));
+        }
+    }
+
+    if (output_width != NULL) *output_width = clamped_width;
+    if (output_height != NULL) *output_height = clamped_height;
+}
+
+static void window_raise_with_descendants_recursive(Managed_Window *window, int depth) {
+    if (window == NULL || depth > 32) return;
+
+    if (window->mode == WINDOW_MODE_FLOATING) {
+        int index = window_find_index(window);
+
+        if (index >= 0 && index < window_state->windows.count - 1) {
+            array_window_pointer_remove(&window_state->windows, index);
+            array_window_pointer_add(&window_state->windows, window);
+        }
+    }
+
+    if (window->toplevel == NULL) return;
+
+    Array_Window_Pointer child_windows = array_window_pointer_new_with_allocator(temporary_allocator);
+
+    for (int i = 0; i < window_state->windows.count; i++) {
+        Managed_Window *candidate = window_state->windows.data[i];
+
+        if (candidate != window && candidate->mapped && candidate->toplevel != NULL && candidate->toplevel->parent == window->toplevel) {
+            array_window_pointer_add(&child_windows, candidate);
+        }
+    }
+
+    for (int i = 0; i < child_windows.count; i++) {
+        window_raise_with_descendants_recursive(child_windows.data[i], depth + 1);
+    }
+}
+
+void window_raise_with_descendants(Managed_Window *window) {
+    window_raise_with_descendants_recursive(window, 0);
+}
+
 void window_focus(Managed_Window *target_window) {
     Managed_Window *previous_window = window_get_focused();
 
     if (previous_window == target_window) {
-        if (target_window != NULL && target_window->surface != NULL && !lock_screen_is_locked() && !launcher_is_open()) {
+        if (target_window != NULL && target_window->surface != NULL && !lock_screen_is_locked() && !launcher_is_open() && !wayland_xdg_has_active_popup_grab()) {
             wayland_seat_set_keyboard_focus(target_window->surface);
         }
 
@@ -184,14 +285,7 @@ void window_focus(Managed_Window *target_window) {
         int workspace_index = clamp_integer(target_window->workspace_index, 0, settings.workspace_count - 1);
         window_state->workspaces[workspace_index].last_focused_window_id = target_window->id;
 
-        if (target_window->mode == WINDOW_MODE_FLOATING) {
-            int index = window_find_index(target_window);
-
-            if (index >= 0 && index < window_state->windows.count - 1) {
-                array_window_pointer_remove(&window_state->windows, index);
-                array_window_pointer_add(&window_state->windows, target_window);
-            }
-        }
+        window_raise_with_descendants(target_window);
     }
 
     if (previous_window != NULL && previous_window->mapped) {
@@ -201,10 +295,14 @@ void window_focus(Managed_Window *target_window) {
     if (target_window != NULL && target_window->mapped) {
         wayland_xdg_toplevel_send_configure_for_window(target_window, true);
 
-        if (!lock_screen_is_locked() && !launcher_is_open()) {
+        if (target_window->toplevel != NULL) {
+            wayland_xdg_client_ping_for_toplevel(target_window->toplevel, false);
+        }
+
+        if (!lock_screen_is_locked() && !launcher_is_open() && !wayland_xdg_has_active_popup_grab()) {
             wayland_seat_set_keyboard_focus(target_window->surface);
         }
-    } else {
+    } else if (!wayland_xdg_has_active_popup_grab()) {
         wayland_seat_set_keyboard_focus(NULL);
     }
 
@@ -242,9 +340,14 @@ void window_map(Managed_Window *window) {
     }
 
     if (window->workspace_index == window_state->active_workspace_index) {
+        if (window->toplevel != NULL && window->toplevel->parent != NULL) {
+            window_raise_with_descendants(window);
+        }
+
         window_focus(window);
     }
 
+    window_reconfigure_all_mapped();
     backend_schedule_all_outputs();
 }
 
@@ -265,7 +368,7 @@ void window_unmap(Managed_Window *window) {
 
         if (fallback != NULL) {
             window_focus(fallback);
-        } else {
+        } else if (!wayland_xdg_has_active_popup_grab()) {
             wayland_seat_set_keyboard_focus(NULL);
         }
     }
@@ -276,6 +379,7 @@ void window_unmap(Managed_Window *window) {
         layout_arrange_workspace(output, window->workspace_index);
     }
 
+    window_reconfigure_all_mapped();
     backend_schedule_all_outputs();
 }
 
@@ -326,6 +430,7 @@ void window_close_focused(void) {
     if (focused == NULL || focused->toplevel == NULL) return;
 
     focused->closing = true;
+    wayland_xdg_client_ping_for_toplevel(focused->toplevel, true);
     wayland_xdg_toplevel_send_close(focused->toplevel);
 }
 
@@ -479,11 +584,92 @@ void window_adjust_master_ratio(float32 delta) {
     backend_schedule_all_outputs();
 }
 
-void window_toggle_floating(Managed_Window *window) {
+void window_set_maximized(Managed_Window *window, bool maximized) {
     if (window == NULL) return;
 
     if (window->mode == WINDOW_MODE_FULLSCREEN) {
-        window->mode = WINDOW_MODE_FLOATING;
+        if (maximized) {
+            window->previous_mode_before_fullscreen = WINDOW_MODE_MAXIMIZED;
+        } else if (window->previous_mode_before_fullscreen == WINDOW_MODE_MAXIMIZED) {
+            window->previous_mode_before_fullscreen = window->previous_mode_before_maximized;
+        }
+
+        wayland_xdg_toplevel_send_configure_for_window_forced(window, window->id == window_state->focused_window_id);
+        return;
+    }
+
+    if (maximized) {
+        if (window->mode != WINDOW_MODE_MAXIMIZED) {
+            if (window->mode == WINDOW_MODE_FLOATING) {
+                window->saved_floating_geometry     = window->logical_geometry;
+                window->floating_geometry_initialized = true;
+            }
+
+            window->previous_mode_before_maximized = window->mode;
+            window->mode                           = WINDOW_MODE_MAXIMIZED;
+        }
+    } else if (window->mode == WINDOW_MODE_MAXIMIZED) {
+        window->mode = window->previous_mode_before_maximized;
+
+        if (window->mode == WINDOW_MODE_FLOATING && window->floating_geometry_initialized) {
+            window->logical_geometry = window->saved_floating_geometry;
+        }
+    }
+
+    Output *output = backend_get_primary_output();
+
+    if (output != NULL) {
+        layout_arrange_workspace(output, window->workspace_index);
+    }
+
+    wayland_xdg_toplevel_send_configure_for_window_forced(window, window->id == window_state->focused_window_id);
+    backend_schedule_all_outputs();
+}
+
+void window_set_fullscreen(Managed_Window *window, bool fullscreen, Output *preferred_output) {
+    if (window == NULL) return;
+
+    window->fullscreen_output = fullscreen ? preferred_output : NULL;
+
+    if (fullscreen) {
+        if (window->mode != WINDOW_MODE_FULLSCREEN) {
+            if (window->mode == WINDOW_MODE_FLOATING) {
+                window->saved_floating_geometry     = window->logical_geometry;
+                window->floating_geometry_initialized = true;
+            }
+
+            window->previous_mode_before_fullscreen = window->mode;
+            window->mode                            = WINDOW_MODE_FULLSCREEN;
+        }
+    } else if (window->mode == WINDOW_MODE_FULLSCREEN) {
+        window->mode = window->previous_mode_before_fullscreen;
+
+        if (window->mode == WINDOW_MODE_FLOATING && window->floating_geometry_initialized) {
+            window->logical_geometry = window->saved_floating_geometry;
+        }
+    }
+
+    Output *output = backend_get_primary_output();
+
+    if (output != NULL) {
+        layout_arrange_workspace(output, window->workspace_index);
+    }
+
+    window_reconfigure_all_mapped();
+    wayland_xdg_toplevel_send_configure_for_window_forced(window, window->id == window_state->focused_window_id);
+    backend_schedule_all_outputs();
+}
+
+void window_toggle_floating(Managed_Window *window) {
+    if (window == NULL) return;
+
+    if (window->mode == WINDOW_MODE_FULLSCREEN || window->mode == WINDOW_MODE_MAXIMIZED) {
+        window->fullscreen_output = NULL;
+        window->mode              = WINDOW_MODE_FLOATING;
+
+        if (window->floating_geometry_initialized) {
+            window->logical_geometry = window->saved_floating_geometry;
+        }
     } else if (window->mode == WINDOW_MODE_TILED) {
         window->mode = WINDOW_MODE_FLOATING;
 
@@ -505,35 +691,14 @@ void window_toggle_floating(Managed_Window *window) {
         layout_arrange_workspace(output, window->workspace_index);
     }
 
+    window_reconfigure_all_mapped();
     backend_schedule_all_outputs();
 }
 
 void window_toggle_fullscreen(Managed_Window *window) {
     if (window == NULL) return;
 
-    if (window->mode == WINDOW_MODE_FULLSCREEN) {
-        window->mode = window->previous_mode_before_fullscreen;
-
-        if (window->mode == WINDOW_MODE_FLOATING && window->floating_geometry_initialized) {
-            window->logical_geometry = window->saved_floating_geometry;
-        }
-    } else {
-        if (window->mode == WINDOW_MODE_FLOATING) {
-            window->saved_floating_geometry     = window->logical_geometry;
-            window->floating_geometry_initialized = true;
-        }
-
-        window->previous_mode_before_fullscreen = window->mode;
-        window->mode                            = WINDOW_MODE_FULLSCREEN;
-    }
-
-    Output *output = backend_get_primary_output();
-
-    if (output != NULL) {
-        layout_arrange_workspace(output, window->workspace_index);
-    }
-
-    backend_schedule_all_outputs();
+    window_set_fullscreen(window, window->mode != WINDOW_MODE_FULLSCREEN, NULL);
 }
 
 void window_switch_workspace(int workspace_index) {
@@ -551,6 +716,7 @@ void window_switch_workspace(int workspace_index) {
 
     Managed_Window *fallback = window_find_fallback_focus(target_index, NULL);
     window_focus(fallback);
+    window_reconfigure_all_mapped();
     backend_schedule_all_outputs();
 }
 
@@ -577,6 +743,7 @@ void window_move_focused_to_workspace(int workspace_index) {
 
     Managed_Window *fallback = window_find_fallback_focus(previous_workspace, focused);
     window_focus(fallback);
+    window_reconfigure_all_mapped();
     backend_schedule_all_outputs();
 }
 
@@ -599,6 +766,17 @@ Managed_Window *window_hit_test(int x, int y) {
 
         if (!window->mapped || window->workspace_index != workspace_index) continue;
         if (window->mode != WINDOW_MODE_FLOATING) continue;
+
+        if (rectangle_integer_contains_point(window->logical_geometry, x, y)) {
+            return window;
+        }
+    }
+
+    for (int i = window_state->windows.count - 1; i >= 0; i--) {
+        Managed_Window *window = window_state->windows.data[i];
+
+        if (!window->mapped || window->workspace_index != workspace_index) continue;
+        if (window->mode != WINDOW_MODE_MAXIMIZED) continue;
 
         if (rectangle_integer_contains_point(window->logical_geometry, x, y)) {
             return window;
