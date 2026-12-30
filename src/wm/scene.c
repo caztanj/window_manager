@@ -395,6 +395,7 @@ void scene_build_for_output_with_options(Output *output, Scene_Command_Buffer *o
     }
 
     scene_emit_active_popups(output_buffer);
+    xwayland_emit_override_redirect_to_scene(output_buffer);
 
     if (launcher_is_open()) {
         launcher_emit_to_scene(output, output_buffer);

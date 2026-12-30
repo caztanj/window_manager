@@ -358,6 +358,17 @@ void platform_install_child_reaper(void) {
     sigaction(SIGCHLD, &action, NULL);
 }
 
+static char posix_xwayland_display_name[32] = "";
+
+void platform_set_xwayland_display_name(const char *display_name) {
+    if (display_name == NULL || display_name[0] == '\0') {
+        posix_xwayland_display_name[0] = '\0';
+        return;
+    }
+
+    snprintf(posix_xwayland_display_name, sizeof(posix_xwayland_display_name), "%s", display_name);
+}
+
 bool platform_spawn_client_process_with_activation_token(const char *command, const char *wayland_socket_name, const char *activation_token) {
     if (command == NULL || command[0] == '\0') return false;
 
@@ -381,7 +392,11 @@ bool platform_spawn_client_process_with_activation_token(const char *command, co
             unsetenv("XDG_ACTIVATION_TOKEN");
         }
 
-        unsetenv("DISPLAY");
+        if (posix_xwayland_display_name[0] != '\0') {
+            setenv("DISPLAY", posix_xwayland_display_name, 1);
+        } else {
+            unsetenv("DISPLAY");
+        }
 
         sigset_t empty_mask;
         sigemptyset(&empty_mask);

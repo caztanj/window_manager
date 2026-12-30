@@ -65,6 +65,7 @@ bool platform_start_user_authentication(const char *password, int *output_result
 int platform_create_anonymous_file_descriptor_raw(void);
 int platform_create_anonymous_file(s64 byte_size);
 void platform_install_child_reaper(void);
+void platform_set_xwayland_display_name(const char *display_name);
 bool platform_spawn_client_process_with_activation_token(const char *command, const char *wayland_socket_name, const char *activation_token);
 bool platform_spawn_client_process(const char *command, const char *wayland_socket_name);
 bool platform_command_exists_in_path(const char *command_name);

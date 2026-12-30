@@ -13,6 +13,7 @@ allow_freetype=1
 allow_pam=1
 allow_libpng=1
 allow_libeditor=1
+allow_xwayland=1
 
 for argument in "$@"; do
     case "$argument" in
@@ -40,8 +41,11 @@ for argument in "$@"; do
         --no-libeditor)
             allow_libeditor=0
             ;;
+        --no-xwayland)
+            allow_xwayland=0
+            ;;
         *)
-            printf "Usage: %s [debug|release] [--no-nested] [--no-drm] [--no-udev] [--no-freetype] [--no-pam] [--no-libpng] [--no-libeditor]\n" "$0" >&2
+            printf "Usage: %s [debug|release] [--no-nested] [--no-drm] [--no-udev] [--no-freetype] [--no-pam] [--no-libpng] [--no-libeditor] [--no-xwayland]\n" "$0" >&2
             exit 1
             ;;
     esac
@@ -160,6 +164,13 @@ enable_freetype=0
 enable_pam=0
 enable_libpng=0
 enable_libeditor=0
+enable_xwayland=0
+
+if [ "$allow_xwayland" -eq 1 ] && has_header "xcb/xcb.h" && has_header "xcb/composite.h"; then
+    enable_xwayland=1
+    define_flags="$define_flags -DWINDOW_MANAGER_ENABLE_XWAYLAND=1"
+    link_libraries="$link_libraries -lxcb -lxcb-composite"
+fi
 
 if [ "$allow_freetype" -eq 1 ] && has_header "ft2build.h" && has_header "fontconfig/fontconfig.h"; then
     enable_freetype=1
@@ -305,6 +316,9 @@ generate_protocol_file "private-code" "protocols/ext-image-copy-capture-v1.xml" 
 generate_protocol_file "server-header" "protocols/tearing-control-v1.xml" "$protocol_directory/tearing-control-v1-server-protocol.h"
 generate_protocol_file "private-code" "protocols/tearing-control-v1.xml" "$protocol_directory/tearing-control-v1-protocol.c"
 
+generate_protocol_file "server-header" "protocols/xwayland-shell-v1.xml" "$protocol_directory/xwayland-shell-v1-server-protocol.h"
+generate_protocol_file "private-code" "protocols/xwayland-shell-v1.xml" "$protocol_directory/xwayland-shell-v1-protocol.c"
+
 compile_protocol_object "$protocol_directory/xdg-shell-protocol.c" "$protocol_directory/xdg-shell-protocol.o"
 compile_protocol_object "$protocol_directory/linux-dmabuf-v1-protocol.c" "$protocol_directory/linux-dmabuf-v1-protocol.o"
 compile_protocol_object "$protocol_directory/xdg-decoration-unstable-v1-protocol.c" "$protocol_directory/xdg-decoration-unstable-v1-protocol.o"
@@ -322,6 +336,7 @@ compile_protocol_object "$protocol_directory/ext-foreign-toplevel-list-v1-protoc
 compile_protocol_object "$protocol_directory/ext-image-capture-source-v1-protocol.c" "$protocol_directory/ext-image-capture-source-v1-protocol.o"
 compile_protocol_object "$protocol_directory/ext-image-copy-capture-v1-protocol.c" "$protocol_directory/ext-image-copy-capture-v1-protocol.o"
 compile_protocol_object "$protocol_directory/tearing-control-v1-protocol.c" "$protocol_directory/tearing-control-v1-protocol.o"
+compile_protocol_object "$protocol_directory/xwayland-shell-v1-protocol.c" "$protocol_directory/xwayland-shell-v1-protocol.o"
 
 if [ "$enable_nested" -eq 1 ]; then
     generate_protocol_file "client-header" "protocols/xdg-shell.xml" "$protocol_directory/xdg-shell-client-protocol.h"
@@ -380,8 +395,8 @@ if [ "$allow_libeditor" -eq 1 ] && [ -f "$editor_directory/include/editor.h" ] &
     extra_objects="$extra_objects $libeditor_archive_path"
 fi
 
-printf "Building window_manager %s (%s, os=%s, nested=%d, drm=%d, udev=%d, freetype=%d, pam=%d, libpng=%d, libeditor=%d)\n" \
-    "$window_manager_version" "$mode" "$operating_system" "$enable_nested" "$enable_drm" "$enable_udev" "$enable_freetype" "$enable_pam" "$enable_libpng" "$enable_libeditor"
+printf "Building window_manager %s (%s, os=%s, nested=%d, drm=%d, udev=%d, freetype=%d, pam=%d, libpng=%d, libeditor=%d, xwayland=%d)\n" \
+    "$window_manager_version" "$mode" "$operating_system" "$enable_nested" "$enable_drm" "$enable_udev" "$enable_freetype" "$enable_pam" "$enable_libpng" "$enable_libeditor" "$enable_xwayland"
 
 # shellcheck disable=SC2086
 "$compiler" src/main.c \
@@ -403,6 +418,7 @@ printf "Building window_manager %s (%s, os=%s, nested=%d, drm=%d, udev=%d, freet
     "$protocol_directory/ext-image-capture-source-v1-protocol.o" \
     "$protocol_directory/ext-image-copy-capture-v1-protocol.o" \
     "$protocol_directory/tearing-control-v1-protocol.o" \
+    "$protocol_directory/xwayland-shell-v1-protocol.o" \
     -o "$output_directory/window_manager" \
     $optimization_flags "$version_define" $define_flags \
     -I"$protocol_directory" $include_flags $library_flags \

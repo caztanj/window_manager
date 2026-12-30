@@ -28,7 +28,7 @@ static void layout_apply_window_geometry(Managed_Window *window, Rectangle_Integ
     }
 
     bool activated = (window->id == window_state->focused_window_id);
-    wayland_xdg_toplevel_send_configure_for_window(window, activated);
+    window_send_configure(window, activated, false);
 
     if (window->toplevel != NULL) {
         wayland_xdg_reconstrain_reactive_popups_for_toplevel(window->toplevel);

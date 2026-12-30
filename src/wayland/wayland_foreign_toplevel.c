@@ -66,12 +66,16 @@ static void wayland_foreign_toplevel_send_handle_for_window(Wayland_Foreign_Topl
     ext_foreign_toplevel_list_v1_send_toplevel(list->resource, handle_resource);
     ext_foreign_toplevel_handle_v1_send_identifier(handle_resource, window->foreign_identifier);
 
-    if (window->toplevel != NULL && window->toplevel->has_title) {
-        ext_foreign_toplevel_handle_v1_send_title(handle_resource, window->toplevel->title);
+    const char *title = window_get_title(window);
+
+    if (title != NULL) {
+        ext_foreign_toplevel_handle_v1_send_title(handle_resource, title);
     }
 
-    if (window->toplevel != NULL && window->toplevel->has_application_id) {
-        ext_foreign_toplevel_handle_v1_send_app_id(handle_resource, window->toplevel->application_id);
+    const char *application_id = window_get_application_id(window);
+
+    if (application_id != NULL) {
+        ext_foreign_toplevel_handle_v1_send_app_id(handle_resource, application_id);
     }
 
     ext_foreign_toplevel_handle_v1_send_done(handle_resource);
@@ -159,7 +163,9 @@ void wayland_foreign_toplevel_notify_mapped(Managed_Window *window) {
 }
 
 void wayland_foreign_toplevel_notify_title_changed(Managed_Window *window) {
-    if (wayland_state == NULL || !wayland_state->initialized || window == NULL || window->toplevel == NULL) {
+    const char *title = window_get_title(window);
+
+    if (wayland_state == NULL || !wayland_state->initialized || window == NULL || title == NULL) {
         return;
     }
 
@@ -167,14 +173,16 @@ void wayland_foreign_toplevel_notify_title_changed(Managed_Window *window) {
 
     wl_list_for_each(handle, &wayland_state->foreign_toplevel_handles, link) {
         if (!handle->closed && handle->window == window && handle->resource != NULL) {
-            ext_foreign_toplevel_handle_v1_send_title(handle->resource, window->toplevel->title);
+            ext_foreign_toplevel_handle_v1_send_title(handle->resource, title);
             ext_foreign_toplevel_handle_v1_send_done(handle->resource);
         }
     }
 }
 
 void wayland_foreign_toplevel_notify_application_id_changed(Managed_Window *window) {
-    if (wayland_state == NULL || !wayland_state->initialized || window == NULL || window->toplevel == NULL) {
+    const char *application_id = window_get_application_id(window);
+
+    if (wayland_state == NULL || !wayland_state->initialized || window == NULL || application_id == NULL) {
         return;
     }
 
@@ -182,7 +190,7 @@ void wayland_foreign_toplevel_notify_application_id_changed(Managed_Window *wind
 
     wl_list_for_each(handle, &wayland_state->foreign_toplevel_handles, link) {
         if (!handle->closed && handle->window == window && handle->resource != NULL) {
-            ext_foreign_toplevel_handle_v1_send_app_id(handle->resource, window->toplevel->application_id);
+            ext_foreign_toplevel_handle_v1_send_app_id(handle->resource, application_id);
             ext_foreign_toplevel_handle_v1_send_done(handle->resource);
         }
     }

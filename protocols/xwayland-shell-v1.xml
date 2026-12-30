@@ -1,0 +1,137 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<protocol name="xwayland_shell_v1">
+  <copyright>
+    Copyright © 2022 Joshua Ashton
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice (including the next
+    paragraph) shall be included in all copies or substantial portions of the
+    Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.  IN NO EVENT SHALL
+    THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+  </copyright>
+
+  <description summary="Protocol for associating Xwayland surfaces to X11 windows">
+    This protocol adds a Xwayland shell global, which allows Xwayland to
+    associate wl_surface objects with X11 windows using a 64-bit serial.
+
+    Warning! The protocol described in this file is currently in the testing
+    phase. Backward compatible changes may be added together with the
+    corresponding interface version bump. Backward incompatible changes can
+    only be done by creating a new major version of the extension.
+  </description>
+
+  <interface name="xwayland_shell_v1" version="1">
+    <description summary="context object for Xwayland shell">
+      xwayland_shell_v1 is a singleton global object that provides the
+      ability to create a xwayland_surface_v1 object for a given wl_surface.
+
+      This interface is intended to be bound by the Xwayland server.
+
+      A compositor must not allow clients other than Xwayland to bind to this
+      interface. A compositor should hide this global from other clients'
+      registry. A client the compositor does not consider to be an Xwayland
+      server attempting to bind this interface will result in an implementation
+      defined error.
+
+      An Xwayland server that has bound this interface must not set the
+      WL_SURFACE_ID atom on a window.
+    </description>
+
+    <enum name="error">
+      <entry name="role" value="0"
+             summary="given wl_surface has another role"/>
+    </enum>
+
+    <request name="destroy" type="destructor">
+      <description summary="destroy the Xwayland shell object">
+        Destroy the xwayland_shell_v1 object.
+
+        The child objects created via this interface are unaffected.
+      </description>
+    </request>
+
+    <request name="get_xwayland_surface">
+      <description summary="assign the xwayland_surface surface role">
+        Create an xwayland_surface_v1 interface for a given wl_surface object
+        and gives it the xwayland_surface role.
+
+        It is illegal to create an xwayland_surface_v1 for a wl_surface which
+        already has an assigned role and this will result in the role protocol
+        error.
+
+        It is illegal to create an xwayland_surface_v1 for a wl_surface which
+        already has an xwayland_surface_v1 created and this will result in the
+        role protocol error.
+
+        Creating an xwayland_surface_v1 does not set the serial.
+      </description>
+      <arg name="id" type="new_id" interface="xwayland_surface_v1"
+           summary="the new xwayland surface object"/>
+      <arg name="surface" type="object" interface="wl_surface"
+           summary="the surface to assign the xwayland_surface role to"/>
+    </request>
+  </interface>
+
+  <interface name="xwayland_surface_v1" version="1">
+    <description summary="interface for associating Xwayland surfaces to X11 windows">
+      An Xwayland surface is a surface managed by an Xwayland server.
+      It is used for associating surfaces to X11 windows.
+
+      The xwayland_surface_v1 interface is associated with a wl_surface object.
+      On the server side the object is automatically destroyed when the related
+      wl_surface is destroyed. On the client side, xwayland_surface_v1.destroy()
+      must be called before destroying the wl_surface object.
+    </description>
+
+    <enum name="error">
+      <entry name="already_associated" value="0"
+             summary="given wl_surface is already associated with an X11 window"/>
+      <entry name="invalid_serial" value="1"
+             summary="serial was not valid"/>
+    </enum>
+
+    <request name="set_serial">
+      <description summary="associates a Xwayland window to a wl_surface">
+        Associates an Xwayland window to a wl_surface.
+        The association state is double-buffered, see wl_surface.commit.
+
+        The serial provided in this request must be unique and not zero.
+        The serial is a 64-bit unsigned integer composed of serial_lo (low 32
+        bits) and serial_hi (high 32 bits).
+
+        The serial is matched against the WL_SURFACE_SERIAL property/client
+        message sent by Xwayland on the corresponding X11 window.
+
+        If the serial is zero, the invalid_serial protocol error is raised.
+
+        If a serial has already been committed on this wl_surface, committing
+        another serial will raise the already_associated protocol error.
+      </description>
+      <arg name="serial_lo" type="uint"
+           summary="the lower 32 bits of the serial number"/>
+      <arg name="serial_hi" type="uint"
+           summary="the upper 32 bits of the serial number"/>
+    </request>
+
+    <request name="destroy" type="destructor">
+      <description summary="destroy the Xwayland surface object">
+        Destroy the xwayland_surface_v1 object.
+
+        Any already existing association is unaffected by this action.
+      </description>
+    </request>
+  </interface>
+</protocol>

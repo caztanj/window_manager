@@ -103,6 +103,8 @@ typedef struct wayland_drm_syncobj_timeline Wayland_Drm_Syncobj_Timeline;
 typedef struct wayland_drm_syncobj_surface Wayland_Drm_Syncobj_Surface;
 typedef struct wayland_session_lock Wayland_Session_Lock;
 typedef struct wayland_session_lock_surface Wayland_Session_Lock_Surface;
+typedef struct wayland_xwayland_surface Wayland_Xwayland_Surface;
+typedef struct xwayland_window Xwayland_Window;
 
 struct window_manager_context {
     bool should_quit;
@@ -167,6 +169,28 @@ void wayland_image_copy_capture_handle_window_closed(Managed_Window *window);
 void wayland_image_copy_capture_handle_surface_committed(Wayland_Surface *surface);
 void wayland_image_copy_capture_handle_cursor_changed(void);
 void wayland_image_copy_capture_mark_all_dirty(void);
+bool wayland_xwayland_surface_handle_commit(Wayland_Surface *surface, Wayland_Surface_State *state);
+void wayland_xwayland_surface_handle_surface_destroy(Wayland_Surface *surface);
+void wayland_xwayland_shell_set_allowed_client(struct wl_client *client);
+bool xwayland_initialize(void);
+void xwayland_shutdown(void);
+const char *xwayland_get_display_name(void);
+void xwayland_handle_surface_serial_committed(Wayland_Surface *surface, u64 serial);
+void xwayland_handle_surface_committed(Wayland_Surface *surface);
+void xwayland_handle_surface_destroyed(Wayland_Surface *surface);
+void xwayland_window_configure(Xwayland_Window *xwayland_window, Rectangle_Integer geometry, bool force);
+void xwayland_window_set_focused(Xwayland_Window *xwayland_window);
+void xwayland_clear_focus(void);
+void xwayland_window_request_close(Xwayland_Window *xwayland_window);
+void xwayland_window_update_fullscreen_state(Xwayland_Window *xwayland_window, bool fullscreen);
+void xwayland_window_update_maximized_state(Xwayland_Window *xwayland_window, bool maximized);
+void xwayland_emit_override_redirect_to_scene(Scene_Command_Buffer *output_buffer);
+Wayland_Surface *xwayland_find_override_redirect_surface_at(float64 x, float64 y, float64 *output_surface_x, float64 *output_surface_y);
+bool xwayland_find_override_redirect_surface_origin(const Wayland_Surface *target, float64 *output_draw_x, float64 *output_draw_y);
+const char *window_get_title(const Managed_Window *window);
+const char *window_get_application_id(const Managed_Window *window);
+Managed_Window *window_create_xwayland(Xwayland_Window *xwayland_window, Wayland_Surface *surface);
+void window_send_configure(Managed_Window *window, bool activated, bool force);
 bool launcher_is_open(void);
 void launcher_close(void);
 void launcher_emit_to_scene(Output *output, Scene_Command_Buffer *output_buffer);
@@ -201,6 +225,8 @@ bool launcher_update_scroll_animation(float64 delta_seconds);
 #include "wayland/wayland_foreign_toplevel.c"
 #include "wayland/wayland_image_capture_source.c"
 #include "wayland/wayland_image_copy_capture.c"
+#include "wayland/wayland_xwayland_shell.c"
+#include "wayland/wayland_xwayland.c"
 #include "wayland/wayland_server.c"
 
 #include "renderers/gles2.c"

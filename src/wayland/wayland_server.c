@@ -40,6 +40,8 @@ bool wayland_server_initialize(void) {
     wl_list_init(&wayland_state->image_copy_capture_sessions);
     wl_list_init(&wayland_state->image_copy_capture_cursor_sessions);
     wl_list_init(&wayland_state->image_copy_capture_frames);
+    wl_list_init(&wayland_state->xwayland_surfaces);
+    wl_list_init(&wayland_state->xwayland_windows);
     wl_list_init(&wayland_state->output_clients);
     wl_list_init(&wayland_state->data_devices);
     wl_list_init(&wayland_state->data_sources);
@@ -146,6 +148,11 @@ bool wayland_server_initialize(void) {
         return false;
     }
 
+    if (!wayland_xwayland_shell_initialize()) {
+        fprintf(stderr, "Error: failed to initialize xwayland_shell_v1\n");
+        return false;
+    }
+
     wayland_state->clock_timer_source = wl_event_loop_add_timer(wayland_state->event_loop, wayland_clock_timer_callback, NULL);
 
     if (wayland_state->clock_timer_source != NULL) {
@@ -177,6 +184,8 @@ void wayland_server_shutdown(void) {
     }
 
     wayland_dmabuf_shutdown();
+    xwayland_shutdown();
+    wayland_xwayland_shell_shutdown();
     wayland_image_copy_capture_shutdown();
     wayland_image_capture_source_shutdown();
     wayland_foreign_toplevel_shutdown();

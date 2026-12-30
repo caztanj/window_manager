@@ -236,6 +236,8 @@ static void wayland_surface_state_reset(Wayland_Surface_State *state) {
     state->content_type                    = WP_CONTENT_TYPE_V1_TYPE_NONE;
     state->has_tearing_hint_update         = false;
     state->tearing_hint                    = WP_TEARING_CONTROL_V1_PRESENTATION_HINT_VSYNC;
+    state->has_xwayland_serial_update      = false;
+    state->xwayland_serial                 = 0;
 }
 
 static void wayland_surface_state_merge_into(Wayland_Surface_State *destination, Wayland_Surface_State *source) {
@@ -343,6 +345,12 @@ static void wayland_surface_state_merge_into(Wayland_Surface_State *destination,
         destination->has_tearing_hint_update = true;
         destination->tearing_hint            = source->tearing_hint;
         source->has_tearing_hint_update      = false;
+    }
+
+    if (source->has_xwayland_serial_update) {
+        destination->has_xwayland_serial_update = true;
+        destination->xwayland_serial            = source->xwayland_serial;
+        source->has_xwayland_serial_update      = false;
     }
 
     if (source->has_acquire_point) {
@@ -595,6 +603,10 @@ static void wayland_surface_apply_state(Wayland_Surface *surface, Wayland_Surfac
     }
 
     if (!wayland_drm_syncobj_validate_commit(surface, state)) {
+        return;
+    }
+
+    if (!wayland_xwayland_surface_handle_commit(surface, state)) {
         return;
     }
 
@@ -893,6 +905,10 @@ static void wayland_surface_apply_state(Wayland_Surface *surface, Wayland_Surfac
         wayland_session_lock_surface_handle_commit(surface);
     }
 
+    if (surface->role == WAYLAND_SURFACE_ROLE_XWAYLAND) {
+        xwayland_handle_surface_committed(surface);
+    }
+
     wayland_image_copy_capture_handle_surface_committed(surface);
     backend_schedule_all_outputs();
 }
@@ -951,6 +967,10 @@ static void wayland_surface_destroy_handler(struct wl_resource *resource) {
 
     if (surface->xdg_surface != NULL) {
         wayland_xdg_surface_handle_surface_destroy(surface);
+    }
+
+    if (surface->xwayland_surface != NULL || surface->role == WAYLAND_SURFACE_ROLE_XWAYLAND) {
+        wayland_xwayland_surface_handle_surface_destroy(surface);
     }
 
     if (surface->role == WAYLAND_SURFACE_ROLE_SESSION_LOCK) {

@@ -22,6 +22,7 @@
 #include "ext-image-capture-source-v1-server-protocol.h"
 #include "ext-image-copy-capture-v1-server-protocol.h"
 #include "tearing-control-v1-server-protocol.h"
+#include "xwayland-shell-v1-server-protocol.h"
 
 #define MAXIMUM_DMABUF_PLANES 4
 #define MAXIMUM_PENDING_XDG_CONFIGURES 64
@@ -74,6 +75,7 @@ typedef enum {
     WAYLAND_SURFACE_ROLE_DND_ICON,
     WAYLAND_SURFACE_ROLE_TABLET_TOOL_CURSOR,
     WAYLAND_SURFACE_ROLE_SESSION_LOCK,
+    WAYLAND_SURFACE_ROLE_XWAYLAND,
 } Wayland_Surface_Role;
 
 struct wayland_dmabuf_buffer {
@@ -275,6 +277,8 @@ typedef struct wayland_surface_state {
     u32 content_type;
     bool has_tearing_hint_update;
     u32 tearing_hint;
+    bool has_xwayland_serial_update;
+    u64 xwayland_serial;
     Wayland_Drm_Syncobj_Timeline *acquire_timeline;
     u64 acquire_point;
     bool has_acquire_point;
@@ -310,6 +314,9 @@ struct wayland_surface {
     Wayland_Surface_Role role;
     void *role_object;
     Wayland_Xdg_Surface *xdg_surface;
+    Wayland_Xwayland_Surface *xwayland_surface;
+    bool has_xwayland_serial;
+    u64 xwayland_serial;
     Wayland_Viewport *viewport;
     Wayland_Content_Type *content_type;
     u32 current_content_type;
@@ -869,6 +876,43 @@ struct wayland_session_lock {
     bool took_over_abandoned_lock;
 };
 
+struct wayland_xwayland_surface {
+    struct wl_list link;
+    struct wl_resource *resource;
+    Wayland_Surface *surface;
+    bool has_committed_serial;
+    u64 serial;
+    Xwayland_Window *window;
+};
+
+struct xwayland_window {
+    struct wl_list link;
+    u32 window_id;
+    u32 parent_window_id;
+    bool override_redirect;
+    bool x11_mapped;
+    bool has_surface_serial;
+    u64 surface_serial;
+    bool has_legacy_surface_id;
+    u32 legacy_surface_id;
+    Wayland_Surface *surface;
+    Managed_Window *managed_window;
+    Rectangle_Integer geometry;
+    char title[256];
+    char application_id[256];
+    bool has_title;
+    bool has_application_id;
+    bool supports_delete_window;
+    bool supports_take_focus;
+    bool fullscreen;
+    bool maximized;
+    bool floating_hint;
+    int minimum_width;
+    int minimum_height;
+    int maximum_width;
+    int maximum_height;
+};
+
 typedef struct wayland_data_source {
     struct wl_list link;
     struct wl_resource *resource;
@@ -923,6 +967,7 @@ struct wayland_state {
     struct wl_global *output_image_capture_source_manager_global;
     struct wl_global *foreign_toplevel_image_capture_source_manager_global;
     struct wl_global *image_copy_capture_manager_global;
+    struct wl_global *xwayland_shell_global;
     struct wl_global *seat_global;
     struct wl_global *data_device_manager_global;
 
@@ -955,6 +1000,8 @@ struct wayland_state {
     struct wl_list image_copy_capture_sessions;
     struct wl_list image_copy_capture_cursor_sessions;
     struct wl_list image_copy_capture_frames;
+    struct wl_list xwayland_surfaces;
+    struct wl_list xwayland_windows;
     struct wl_list output_clients;
     struct wl_list data_devices;
     struct wl_list data_sources;
@@ -1012,6 +1059,7 @@ struct wayland_state {
     bool drm_syncobj_initialized;
     u32 drm_syncobj_synthetic_handle_counter;
     bool drm_syncobj_use_synthetic_handles;
+    void *xwayland_runtime_state;
 };
 
 #define wayland_state (active_window_manager_context->wayland_module_state)

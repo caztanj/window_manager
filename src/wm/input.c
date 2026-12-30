@@ -121,7 +121,7 @@ void input_cancel_interactive_grab(void) {
     input_state->grab_resize_edges = XDG_TOPLEVEL_RESIZE_EDGE_NONE;
 
     if (resized_window != NULL && resized_window->mapped) {
-        wayland_xdg_toplevel_send_configure_for_window_forced(resized_window, resized_window->id == window_state->focused_window_id);
+        window_send_configure(resized_window, resized_window->id == window_state->focused_window_id, true);
     }
 }
 
@@ -157,7 +157,7 @@ void input_begin_interactive_resize_with_edges(Managed_Window *window, u32 edges
     input_state->grab_start_geometry  = window->logical_geometry;
 
     wayland_seat_update_pointer_focus(NULL, 0.0, 0.0);
-    wayland_xdg_toplevel_send_configure_for_window_forced(window, window->id == window_state->focused_window_id);
+    window_send_configure(window, window->id == window_state->focused_window_id, true);
 }
 
 void input_begin_interactive_resize(Managed_Window *window) {
@@ -467,6 +467,10 @@ static Wayland_Surface *input_find_surface_in_windows_with_mode(Window_Mode mode
 static Wayland_Surface *input_find_surface_at(float64 x, float64 y, float64 *output_surface_x, float64 *output_surface_y, Managed_Window **output_window) {
     if (output_window != NULL) *output_window = NULL;
 
+    Wayland_Surface *override_hit = xwayland_find_override_redirect_surface_at(x, y, output_surface_x, output_surface_y);
+
+    if (override_hit != NULL) return override_hit;
+
     Wayland_Xdg_Popup *popup = NULL;
 
     wl_list_for_each_reverse(popup, &wayland_state->xdg_popups, link) {
@@ -643,7 +647,7 @@ static void input_update_pointer_position_internal(u32 time_milliseconds) {
                 };
                 window->logical_geometry = window->saved_floating_geometry;
 
-                wayland_xdg_toplevel_send_configure_for_window(window, window->id == window_state->focused_window_id);
+                window_send_configure(window, window->id == window_state->focused_window_id, false);
 
                 if (window->toplevel != NULL) {
                     wayland_xdg_reconstrain_reactive_popups_for_toplevel(window->toplevel);
@@ -781,7 +785,7 @@ void window_manager_handle_pointer_button(u32 time_milliseconds, u32 button_code
         }
 
         if (resized_window != NULL && resized_window->mapped) {
-            wayland_xdg_toplevel_send_configure_for_window_forced(resized_window, resized_window->id == window_state->focused_window_id);
+            window_send_configure(resized_window, resized_window->id == window_state->focused_window_id, true);
         }
 
         backend_schedule_all_outputs();
@@ -1034,6 +1038,10 @@ static bool input_find_surface_origin(const Wayland_Surface *target, float64 *ou
     if (output_window != NULL) *output_window = NULL;
     if (target == NULL) return false;
 
+    if (xwayland_find_override_redirect_surface_origin(target, output_draw_x, output_draw_y)) {
+        return true;
+    }
+
     Wayland_Xdg_Popup *popup = NULL;
 
     wl_list_for_each(popup, &wayland_state->xdg_popups, link) {
@@ -1160,7 +1168,7 @@ static void input_tablet_finish_interactive_grab(void) {
     }
 
     if (resized_window != NULL && resized_window->mapped) {
-        wayland_xdg_toplevel_send_configure_for_window_forced(resized_window, resized_window->id == window_state->focused_window_id);
+        window_send_configure(resized_window, resized_window->id == window_state->focused_window_id, true);
     }
 }
 

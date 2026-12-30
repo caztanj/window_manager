@@ -203,11 +203,16 @@ static void wayland_activation_token_commit_request(struct wl_client *client, st
     if (token_is_valid) {
         int workspace_index = window_state->active_workspace_index;
 
-        if (builder->requesting_surface != NULL &&
-            builder->requesting_surface->xdg_surface != NULL &&
-            builder->requesting_surface->xdg_surface->toplevel != NULL &&
-            builder->requesting_surface->xdg_surface->toplevel->window != NULL) {
-            workspace_index = builder->requesting_surface->xdg_surface->toplevel->window->workspace_index;
+        if (builder->requesting_surface != NULL) {
+            if (builder->requesting_surface->xdg_surface != NULL &&
+                builder->requesting_surface->xdg_surface->toplevel != NULL &&
+                builder->requesting_surface->xdg_surface->toplevel->window != NULL) {
+                workspace_index = builder->requesting_surface->xdg_surface->toplevel->window->workspace_index;
+            } else if (builder->requesting_surface->xwayland_surface != NULL &&
+                       builder->requesting_surface->xwayland_surface->window != NULL &&
+                       builder->requesting_surface->xwayland_surface->window->managed_window != NULL) {
+                workspace_index = builder->requesting_surface->xwayland_surface->window->managed_window->workspace_index;
+            }
         }
 
         wayland_activation_store_token(token_string, builder->application_identifier, true, workspace_index);
@@ -282,17 +287,26 @@ static void wayland_activation_activate_request(struct wl_client *client, struct
 
     if (surface == NULL) return;
 
+    Managed_Window *target_window = NULL;
+
     if (surface->xdg_surface != NULL &&
         surface->xdg_surface->toplevel != NULL &&
         surface->xdg_surface->toplevel->window != NULL &&
         surface->xdg_surface->toplevel->window->mapped) {
-        Managed_Window *window = surface->xdg_surface->toplevel->window;
+        target_window = surface->xdg_surface->toplevel->window;
+    } else if (surface->xwayland_surface != NULL &&
+               surface->xwayland_surface->window != NULL &&
+               surface->xwayland_surface->window->managed_window != NULL &&
+               surface->xwayland_surface->window->managed_window->mapped) {
+        target_window = surface->xwayland_surface->window->managed_window;
+    }
 
-        if (window->workspace_index != window_state->active_workspace_index) {
-            window_switch_workspace(window->workspace_index);
+    if (target_window != NULL) {
+        if (target_window->workspace_index != window_state->active_workspace_index) {
+            window_switch_workspace(target_window->workspace_index);
         }
 
-        window_focus(window);
+        window_focus(target_window);
         return;
     }
 

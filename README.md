@@ -6,7 +6,7 @@ Wayland tiling and floating window manager written in C11 for Linux and OpenBSD.
 
 Requires a C11 compiler (`cc`) and `wayland-scanner`. `first.sh` detects installed headers and enables optional components automatically.
 
-- **Linux:** `wayland-server`, `wayland-client`, `wayland-egl`, `libdrm`, `gbm`, `EGL`, `GLESv2`, `libinput`, `libseat`, `libudev`, `xkbcommon`, `freetype2`, `fontconfig`, `pam`.
+- **Linux:** `wayland-server`, `wayland-client`, `wayland-egl`, `libdrm`, `gbm`, `EGL`, `GLESv2`, `libinput`, `libseat`, `libudev`, `xkbcommon`, `freetype2`, `fontconfig`, `pam`, `libxcb`, `libxcb-composite`.
 - **OpenBSD:** `wayland`, `seatd`, `libinput-openbsd`, `libxkbcommon` (optionally `libudev-openbsd`), Xenocara (`/usr/X11R6`) DRM/Mesa/EGL/GLES2/FreeType/Fontconfig headers, and native BSD Authentication (`<bsd_auth.h>`). For DRM/KMS, enable `seatd` (`rcctl enable seatd && rcctl start seatd`) and add your user to `_seatd`.
 - **Optional:** `Fira Code` for the top bar (falls back to the system monospace font), `libpng` for PNG application icons in the launcher, and `libeditor` (`EDITOR_DIRECTORY` or `../editor`) for the launcher search input.
 
@@ -26,6 +26,7 @@ Optional build flags:
 - `--no-pam`: disable PAM authentication on Linux/BSD
 - `--no-libpng`: disable PNG icon loading in the application launcher
 - `--no-libeditor`: build without `libeditor` for the launcher search box
+- `--no-xwayland`: disable XWayland / XCB X11 window management support
 
 ## Usage
 
@@ -115,6 +116,7 @@ Protocols advertised by the compositor:
 | `ext-image-capture-source-v1` | `ext_output_image_capture_source_manager_v1`, `ext_foreign_toplevel_image_capture_source_manager_v1` | 1 | `ext_image_capture_source_v1` (opaque capture sources for `wl_output` and `ext_foreign_toplevel_handle_v1`, inert/invalid source handling on removed outputs and closed windows) |
 | `ext-image-copy-capture-v1` | `ext_image_copy_capture_manager_v1` | 1 | `ext_image_copy_capture_session_v1`, `ext_image_copy_capture_frame_v1`, `ext_image_copy_capture_cursor_session_v1` (output/toplevel/cursor capture into `wl_shm` & DMA-BUF, `paint_cursors`, GLES2 offscreen FBO rendering with software SHM fallback, cursor `enter`/`leave`/`position`/`hotspot`, lock-screen blanking, continuous-capture pacing, full error & `failure_reason` validation) |
 | `tearing-control-v1` | `wp_tearing_control_manager_v1` | 1 | `wp_tearing_control_v1` (double-buffered `vsync`/`async` hints, synchronized subsurface caching, `tearing_control_exists` error, inert on surface destroy, reset on destroy, fullscreen output policy resolution, DRM/KMS `DRM_MODE_PAGE_FLIP_ASYNC` with VSync fallback & accurate `wp_presentation_feedback` flags) |
+| `xwayland-shell-v1` | `xwayland_shell_v1` | 1 | `xwayland_surface_v1` (restricted to Xwayland client, double-buffered 64-bit `set_serial`, `role`/`invalid_serial`/`already_associated` validation), rootless `Xwayland` lifecycle, XCB/Composite X11 window manager (`WL_SURFACE_SERIAL` + legacy `WL_SURFACE_ID` fallback, tiled/floating/maximized/fullscreen sync, override-redirect popups, ICCCM/EWMH atoms, `ext-foreign-toplevel-list-v1` integration, `DISPLAY` propagation) |
 
 ## Layout
 
