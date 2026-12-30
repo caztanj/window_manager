@@ -67,6 +67,13 @@ typedef struct gles2_renderer_state {
     PFNEGLQUERYDMABUFMODIFIERSEXTPROC query_dmabuf_modifiers;
     PFNEGLQUERYDISPLAYATTRIBEXTPROC query_display_attribute;
     PFNEGLQUERYDEVICESTRINGEXTPROC query_device_string;
+#ifdef EGL_SYNC_NATIVE_FENCE_ANDROID
+    PFNEGLCREATESYNCKHRPROC create_egl_sync;
+    PFNEGLDESTROYSYNCKHRPROC destroy_egl_sync;
+    PFNEGLWAITSYNCKHRPROC wait_egl_sync;
+    PFNEGLCLIENTWAITSYNCKHRPROC client_wait_egl_sync;
+    PFNEGLDUPNATIVEFENCEFDANDROIDPROC duplicate_native_fence_file_descriptor;
+#endif
 
     Gles2_Solid_Program solid_program;
     Gles2_Texture_Program texture_2d_program;
@@ -392,6 +399,13 @@ static bool gles2_initialize(void *egl_display_pointer, void *egl_context_pointe
     gles2_load_extension_symbol("eglQueryDmaBufModifiersEXT", &state->query_dmabuf_modifiers);
     gles2_load_extension_symbol("eglQueryDisplayAttribEXT", &state->query_display_attribute);
     gles2_load_extension_symbol("eglQueryDeviceStringEXT", &state->query_device_string);
+#ifdef EGL_SYNC_NATIVE_FENCE_ANDROID
+    gles2_load_extension_symbol("eglCreateSyncKHR", &state->create_egl_sync);
+    gles2_load_extension_symbol("eglDestroySyncKHR", &state->destroy_egl_sync);
+    gles2_load_extension_symbol("eglWaitSyncKHR", &state->wait_egl_sync);
+    gles2_load_extension_symbol("eglClientWaitSyncKHR", &state->client_wait_egl_sync);
+    gles2_load_extension_symbol("eglDupNativeFenceFDANDROID", &state->duplicate_native_fence_file_descriptor);
+#endif
 
     GLuint solid_program_id = gles2_link_program(gles2_solid_vertex_source, gles2_solid_fragment_source);
 
@@ -822,6 +836,78 @@ static void gles2_render_scene(const Scene_Command_Buffer *command_buffer, int v
     glBindBuffer(GL_ARRAY_BUFFER, 0);
 }
 
+static bool gles2_wait_sync_file(int sync_file_descriptor) {
+#ifdef EGL_SYNC_NATIVE_FENCE_ANDROID
+    Gles2_Renderer_State *state = gles2_state;
+
+    if (state == NULL || sync_file_descriptor < 0) return false;
+    if (state->create_egl_sync == NULL || state->destroy_egl_sync == NULL) return false;
+
+    int duplicated_descriptor = dup(sync_file_descriptor);
+
+    if (duplicated_descriptor < 0) return false;
+
+    const EGLint sync_attributes[] = {
+        EGL_SYNC_NATIVE_FENCE_FD_ANDROID, duplicated_descriptor,
+        EGL_NONE,
+    };
+    EGLSyncKHR sync_object = state->create_egl_sync(state->egl_display, EGL_SYNC_NATIVE_FENCE_ANDROID, sync_attributes);
+
+    if (sync_object == EGL_NO_SYNC_KHR) {
+        close(duplicated_descriptor);
+        return false;
+    }
+
+    bool waited = false;
+
+    if (state->wait_egl_sync != NULL && state->wait_egl_sync(state->egl_display, sync_object, 0) == EGL_TRUE) {
+        waited = true;
+    } else if (state->client_wait_egl_sync != NULL) {
+        EGLint wait_result = state->client_wait_egl_sync(state->egl_display, sync_object, 0, EGL_FOREVER_KHR);
+        waited             = (wait_result == EGL_CONDITION_SATISFIED_KHR);
+    }
+
+    state->destroy_egl_sync(state->egl_display, sync_object);
+    return waited;
+#else
+    UNUSED(sync_file_descriptor);
+    return false;
+#endif
+}
+
+static int gles2_create_release_sync_file(void) {
+#ifdef EGL_SYNC_NATIVE_FENCE_ANDROID
+    Gles2_Renderer_State *state = gles2_state;
+
+    if (state == NULL) return -1;
+    if (state->create_egl_sync == NULL || state->destroy_egl_sync == NULL || state->duplicate_native_fence_file_descriptor == NULL) {
+        return -1;
+    }
+
+    const EGLint sync_attributes[] = {
+        EGL_SYNC_NATIVE_FENCE_FD_ANDROID, EGL_NO_NATIVE_FENCE_FD_ANDROID,
+        EGL_NONE,
+    };
+    EGLSyncKHR sync_object = state->create_egl_sync(state->egl_display, EGL_SYNC_NATIVE_FENCE_ANDROID, sync_attributes);
+
+    if (sync_object == EGL_NO_SYNC_KHR) {
+        return -1;
+    }
+
+    glFlush();
+    int native_fence_descriptor = state->duplicate_native_fence_file_descriptor(state->egl_display, sync_object);
+    state->destroy_egl_sync(state->egl_display, sync_object);
+
+    if (native_fence_descriptor == EGL_NO_NATIVE_FENCE_FD_ANDROID) {
+        return -1;
+    }
+
+    return native_fence_descriptor;
+#else
+    return -1;
+#endif
+}
+
 static const Renderer gles2_renderer = {
     .name                     = "gles2",
     .initialize               = gles2_initialize,
@@ -832,4 +918,6 @@ static const Renderer gles2_renderer = {
     .query_dmabuf_formats     = gles2_query_dmabuf_formats,
     .get_drm_render_node_path = gles2_get_drm_render_node_path,
     .render_scene             = gles2_render_scene,
+    .wait_sync_file           = gles2_wait_sync_file,
+    .create_release_sync_file = gles2_create_release_sync_file,
 };

@@ -209,6 +209,14 @@ if [ "$allow_drm" -eq 1 ] && has_header "xf86drm.h" && has_header "gbm.h" && has
     fi
 fi
 
+if has_header "xf86drm.h" && header_contains "xf86drm.h" "drmSyncobjTimelineWait"; then
+    define_flags="$define_flags -DWINDOW_MANAGER_LIBDRM_HAS_SYNCOBJ_TIMELINE=1"
+
+    if [ "$enable_drm" -eq 0 ]; then
+        link_libraries="$link_libraries -ldrm"
+    fi
+fi
+
 if [ "$enable_nested" -eq 0 ] && [ "$enable_drm" -eq 0 ]; then
     printf "Error: no display backend headers found for %s\n" "$operating_system" >&2
     exit 1
@@ -266,6 +274,9 @@ generate_protocol_file "private-code" "protocols/xdg-activation-v1.xml" "$protoc
 generate_protocol_file "server-header" "protocols/drm-lease-v1.xml" "$protocol_directory/drm-lease-v1-server-protocol.h"
 generate_protocol_file "private-code" "protocols/drm-lease-v1.xml" "$protocol_directory/drm-lease-v1-protocol.c"
 
+generate_protocol_file "server-header" "protocols/linux-drm-syncobj-v1.xml" "$protocol_directory/linux-drm-syncobj-v1-server-protocol.h"
+generate_protocol_file "private-code" "protocols/linux-drm-syncobj-v1.xml" "$protocol_directory/linux-drm-syncobj-v1-protocol.c"
+
 compile_protocol_object "$protocol_directory/xdg-shell-protocol.c" "$protocol_directory/xdg-shell-protocol.o"
 compile_protocol_object "$protocol_directory/linux-dmabuf-v1-protocol.c" "$protocol_directory/linux-dmabuf-v1-protocol.o"
 compile_protocol_object "$protocol_directory/xdg-decoration-unstable-v1-protocol.c" "$protocol_directory/xdg-decoration-unstable-v1-protocol.o"
@@ -274,6 +285,7 @@ compile_protocol_object "$protocol_directory/viewporter-protocol.c" "$protocol_d
 compile_protocol_object "$protocol_directory/tablet-v2-protocol.c" "$protocol_directory/tablet-v2-protocol.o"
 compile_protocol_object "$protocol_directory/xdg-activation-v1-protocol.c" "$protocol_directory/xdg-activation-v1-protocol.o"
 compile_protocol_object "$protocol_directory/drm-lease-v1-protocol.c" "$protocol_directory/drm-lease-v1-protocol.o"
+compile_protocol_object "$protocol_directory/linux-drm-syncobj-v1-protocol.c" "$protocol_directory/linux-drm-syncobj-v1-protocol.o"
 
 if [ "$enable_nested" -eq 1 ]; then
     generate_protocol_file "client-header" "protocols/xdg-shell.xml" "$protocol_directory/xdg-shell-client-protocol.h"
@@ -346,6 +358,7 @@ printf "Building window_manager %s (%s, os=%s, nested=%d, drm=%d, udev=%d, freet
     "$protocol_directory/tablet-v2-protocol.o" \
     "$protocol_directory/xdg-activation-v1-protocol.o" \
     "$protocol_directory/drm-lease-v1-protocol.o" \
+    "$protocol_directory/linux-drm-syncobj-v1-protocol.o" \
     -o "$output_directory/window_manager" \
     $optimization_flags "$version_define" $define_flags \
     -I"$protocol_directory" $include_flags $library_flags \

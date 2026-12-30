@@ -13,6 +13,7 @@
 #include "tablet-v2-server-protocol.h"
 #include "xdg-activation-v1-server-protocol.h"
 #include "drm-lease-v1-server-protocol.h"
+#include "linux-drm-syncobj-v1-server-protocol.h"
 
 #define MAXIMUM_DMABUF_PLANES 4
 #define MAXIMUM_PENDING_XDG_CONFIGURES 64
@@ -143,6 +144,12 @@ typedef struct wayland_surface_state {
     bool has_viewport_destination;
     int viewport_destination_width;
     int viewport_destination_height;
+    Wayland_Drm_Syncobj_Timeline *acquire_timeline;
+    u64 acquire_point;
+    bool has_acquire_point;
+    Wayland_Drm_Syncobj_Timeline *release_timeline;
+    u64 release_point;
+    bool has_release_point;
     struct wl_list frame_callbacks;
     struct wl_list release_callbacks;
     struct wl_list presentation_feedbacks;
@@ -173,6 +180,12 @@ struct wayland_surface {
     void *role_object;
     Wayland_Xdg_Surface *xdg_surface;
     Wayland_Viewport *viewport;
+    Wayland_Drm_Syncobj_Surface *syncobj_surface;
+    Wayland_Drm_Syncobj_Timeline *current_release_timeline;
+    u64 current_release_point;
+    bool has_current_release_point;
+    int pending_acquire_sync_file_descriptor;
+    int last_render_sync_file_descriptor;
 
     Wayland_Surface_State pending;
     struct wl_resource *current_buffer_resource;
@@ -666,6 +679,23 @@ struct wayland_drm_lease {
     bool active;
 };
 
+struct wayland_drm_syncobj_timeline {
+    struct wl_list link;
+    int reference_count;
+    u32 syncobj_handle;
+    bool has_kernel_handle;
+};
+
+typedef struct wayland_drm_syncobj_timeline_resource {
+    struct wl_resource *resource;
+    Wayland_Drm_Syncobj_Timeline *timeline;
+} Wayland_Drm_Syncobj_Timeline_Resource;
+
+struct wayland_drm_syncobj_surface {
+    struct wl_resource *resource;
+    Wayland_Surface *surface;
+};
+
 typedef struct wayland_data_source {
     struct wl_list link;
     struct wl_resource *resource;
@@ -710,6 +740,7 @@ struct wayland_state {
     struct wl_global *tablet_manager_global;
     struct wl_global *xdg_activation_global;
     struct wl_global *drm_lease_device_global;
+    struct wl_global *drm_syncobj_manager_global;
     struct wl_global *seat_global;
     struct wl_global *data_device_manager_global;
 
@@ -733,6 +764,7 @@ struct wayland_state {
     struct wl_list drm_lease_connectors;
     struct wl_list drm_lease_requests;
     struct wl_list drm_leases;
+    struct wl_list drm_syncobj_timelines;
     struct wl_list output_clients;
     struct wl_list data_devices;
     struct wl_list data_sources;
@@ -780,6 +812,10 @@ struct wayland_state {
     bool initialized;
     bool dmabuf_initialized;
     bool drm_lease_initialized;
+    int drm_syncobj_file_descriptor;
+    bool drm_syncobj_initialized;
+    u32 drm_syncobj_synthetic_handle_counter;
+    bool drm_syncobj_use_synthetic_handles;
 };
 
 #define wayland_state (active_window_manager_context->wayland_module_state)

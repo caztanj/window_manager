@@ -98,6 +98,8 @@ typedef struct wayland_tablet_pad Wayland_Tablet_Pad;
 typedef struct wayland_tablet_pad_group Wayland_Tablet_Pad_Group;
 typedef struct wayland_drm_lease_connector Wayland_Drm_Lease_Connector;
 typedef struct wayland_drm_lease Wayland_Drm_Lease;
+typedef struct wayland_drm_syncobj_timeline Wayland_Drm_Syncobj_Timeline;
+typedef struct wayland_drm_syncobj_surface Wayland_Drm_Syncobj_Surface;
 
 struct window_manager_context {
     bool should_quit;
@@ -158,6 +160,7 @@ bool launcher_update_scroll_animation(float64 delta_seconds);
 #include "wayland/wayland_tablet.c"
 #include "wayland/wayland_activation.c"
 #include "wayland/wayland_drm_lease.c"
+#include "wayland/wayland_drm_syncobj.c"
 #include "wayland/wayland_server.c"
 
 #include "renderers/gles2.c"

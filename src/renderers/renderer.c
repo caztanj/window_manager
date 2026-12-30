@@ -6,6 +6,8 @@ typedef void (*Renderer_Destroy_Texture_Procedure)(Renderer_Texture *texture);
 typedef void (*Renderer_Query_Dmabuf_Formats_Procedure)(Array_Dmabuf_Format_Modifier *output_formats);
 typedef const char *(*Renderer_Get_Drm_Render_Node_Path_Procedure)(void);
 typedef void (*Renderer_Render_Scene_Procedure)(const Scene_Command_Buffer *command_buffer, int viewport_width, int viewport_height);
+typedef bool (*Renderer_Wait_Sync_File_Procedure)(int sync_file_descriptor);
+typedef int (*Renderer_Create_Release_Sync_File_Procedure)(void);
 
 struct renderer {
     const char *name;
@@ -17,6 +19,8 @@ struct renderer {
     Renderer_Query_Dmabuf_Formats_Procedure query_dmabuf_formats;
     Renderer_Get_Drm_Render_Node_Path_Procedure get_drm_render_node_path;
     Renderer_Render_Scene_Procedure render_scene;
+    Renderer_Wait_Sync_File_Procedure wait_sync_file;
+    Renderer_Create_Release_Sync_File_Procedure create_release_sync_file;
 };
 
 struct renderer_state {
@@ -89,4 +93,16 @@ void renderer_render_scene(const Scene_Command_Buffer *command_buffer, int viewp
     if (active_renderer == NULL || active_renderer->render_scene == NULL) return;
 
     active_renderer->render_scene(command_buffer, viewport_width, viewport_height);
+}
+
+bool renderer_wait_sync_file(int sync_file_descriptor) {
+    if (active_renderer == NULL || active_renderer->wait_sync_file == NULL || sync_file_descriptor < 0) return false;
+
+    return active_renderer->wait_sync_file(sync_file_descriptor);
+}
+
+int renderer_create_release_sync_file(void) {
+    if (active_renderer == NULL || active_renderer->create_release_sync_file == NULL) return -1;
+
+    return active_renderer->create_release_sync_file();
 }

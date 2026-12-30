@@ -45,6 +45,7 @@ void scene_push_command(Scene_Command_Buffer *buffer, Scene_Command command) {
 }
 
 void bar_emit_to_scene(Output *output, Scene_Command_Buffer *output_buffer);
+void wayland_drm_syncobj_wait_for_surface_acquire(Wayland_Surface *surface);
 bool wayland_xdg_popup_get_global_geometry(Wayland_Xdg_Popup *popup, Rectangle_Integer *output_geometry);
 bool wayland_xdg_popup_is_on_active_workspace(Wayland_Xdg_Popup *popup);
 
@@ -86,6 +87,7 @@ static void scene_emit_surface_tree(Scene_Command_Buffer *buffer, Wayland_Surfac
     }
 
     if (surface->mapped && surface->texture.valid && surface->width > 0 && surface->height > 0) {
+        wayland_drm_syncobj_wait_for_surface_acquire(surface);
         surface->rendered_in_current_frame = true;
 
         float32 draw_x = origin_x + (float32)surface->buffer_offset_x;
@@ -234,6 +236,7 @@ void scene_emit_cursor(Scene_Command_Buffer *buffer, float32 cursor_x, float32 c
         Wayland_Surface *tool_cursor_surface = tablet_tool->cursor_surface;
 
         if (tool_cursor_surface != NULL && tool_cursor_surface->mapped && tool_cursor_surface->texture.valid) {
+            wayland_drm_syncobj_wait_for_surface_acquire(tool_cursor_surface);
             tool_cursor_surface->rendered_in_current_frame = true;
 
             scene_push_command(buffer, (Scene_Command) {
@@ -264,6 +267,7 @@ void scene_emit_cursor(Scene_Command_Buffer *buffer, float32 cursor_x, float32 c
     Wayland_Surface *cursor_surface = wayland_state->cursor_surface;
 
     if (cursor_surface != NULL && cursor_surface->mapped && cursor_surface->texture.valid) {
+        wayland_drm_syncobj_wait_for_surface_acquire(cursor_surface);
         cursor_surface->rendered_in_current_frame = true;
 
         scene_push_command(buffer, (Scene_Command) {

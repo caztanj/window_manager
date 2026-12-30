@@ -61,6 +61,7 @@ void wayland_send_frame_callbacks(u32 time_milliseconds);
 void wayland_presentation_queue_rendered_feedbacks(Output *output);
 void wayland_presentation_finish_output_frame(Output *output, u64 timestamp_nanoseconds, u32 refresh_nanoseconds, u64 sequence, u32 flags);
 void wayland_presentation_discard_output_feedbacks(Output *output);
+void wayland_drm_syncobj_record_rendered_surfaces_sync_file(void);
 
 bool input_is_window_resizing(const Managed_Window *window) {
     if (window == NULL || input_state == NULL) return false;
@@ -1311,6 +1312,7 @@ void window_manager_handle_output_frame(Output *output) {
     Scene_Command_Buffer command_buffer = { 0 };
     scene_build_for_output(output, &command_buffer);
     renderer_render_scene(&command_buffer, output->width, output->height);
+    wayland_drm_syncobj_record_rendered_surfaces_sync_file();
 
     wayland_presentation_queue_rendered_feedbacks(output);
 

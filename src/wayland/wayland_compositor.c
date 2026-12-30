@@ -8,6 +8,13 @@ void wayland_tablet_clear_surface_focus(Wayland_Surface *surface);
 void wayland_tablet_handle_cursor_surface_offset(Wayland_Surface *surface, int offset_x, int offset_y);
 bool wayland_tablet_surface_is_active_cursor(const Wayland_Surface *surface);
 void wayland_activation_clear_surface(Wayland_Surface *surface);
+bool wayland_drm_syncobj_validate_commit(Wayland_Surface *surface, const Wayland_Surface_State *state);
+int wayland_drm_syncobj_export_acquire_sync_file(Wayland_Drm_Syncobj_Timeline *timeline, u64 point);
+void wayland_drm_syncobj_signal_release_point(Wayland_Drm_Syncobj_Timeline *timeline, u64 point, int render_sync_file_descriptor);
+void wayland_drm_syncobj_surface_release_current(Wayland_Surface *surface);
+void wayland_drm_syncobj_clear_state(Wayland_Surface_State *state);
+Wayland_Drm_Syncobj_Timeline *wayland_drm_syncobj_timeline_ref(Wayland_Drm_Syncobj_Timeline *timeline);
+void wayland_drm_syncobj_timeline_unref(Wayland_Drm_Syncobj_Timeline *timeline);
 void wayland_output_send_surface_enter(Wayland_Surface *surface, Output *output);
 void wayland_output_send_surface_leave(Wayland_Surface *surface, Output *output);
 void wayland_presentation_discard_feedback_list(struct wl_list *feedback_list);
@@ -202,6 +209,7 @@ static void wayland_surface_state_reset(Wayland_Surface_State *state) {
     wayland_callback_list_destroy(&state->frame_callbacks);
     wayland_callback_list_destroy(&state->release_callbacks);
     wayland_presentation_discard_feedback_list(&state->presentation_feedbacks);
+    wayland_drm_syncobj_clear_state(state);
     state->has_new_buffer           = false;
     state->buffer_x                 = 0;
     state->buffer_y                 = 0;
@@ -315,6 +323,32 @@ static void wayland_surface_state_merge_into(Wayland_Surface_State *destination,
         destination->viewport_destination_height     = source->viewport_destination_height;
         source->has_viewport_destination_update      = false;
     }
+
+    if (source->has_acquire_point) {
+        if (destination->acquire_timeline != NULL) {
+            wayland_drm_syncobj_timeline_unref(destination->acquire_timeline);
+        }
+
+        destination->acquire_timeline  = source->acquire_timeline;
+        destination->acquire_point     = source->acquire_point;
+        destination->has_acquire_point = true;
+        source->acquire_timeline       = NULL;
+        source->acquire_point          = 0;
+        source->has_acquire_point      = false;
+    }
+
+    if (source->has_release_point) {
+        if (destination->release_timeline != NULL) {
+            wayland_drm_syncobj_timeline_unref(destination->release_timeline);
+        }
+
+        destination->release_timeline  = source->release_timeline;
+        destination->release_point     = source->release_point;
+        destination->has_release_point = true;
+        source->release_timeline       = NULL;
+        source->release_point          = 0;
+        source->has_release_point      = false;
+    }
 }
 
 static void wayland_current_buffer_destroy_listener(struct wl_listener *listener, void *data) {
@@ -344,6 +378,7 @@ static void wayland_surface_release_current_buffer(Wayland_Surface *surface) {
     }
 
     surface->current_buffer_is_dmabuf = false;
+    wayland_drm_syncobj_surface_release_current(surface);
     wayland_callback_list_fire_done(&surface->current_release_callbacks, 0);
 }
 
@@ -534,6 +569,31 @@ static void wayland_surface_apply_state(Wayland_Surface *surface, Wayland_Surfac
         }
     }
 
+    if (!wayland_drm_syncobj_validate_commit(surface, state)) {
+        return;
+    }
+
+    bool has_explicit_sync                        = state->has_acquire_point && state->has_release_point;
+    Wayland_Drm_Syncobj_Timeline *acquire_timeline = NULL;
+    u64 acquire_point                             = 0;
+    Wayland_Drm_Syncobj_Timeline *release_timeline = NULL;
+    u64 release_point                             = 0;
+
+    if (has_explicit_sync) {
+        acquire_timeline         = state->acquire_timeline;
+        acquire_point            = state->acquire_point;
+        release_timeline         = state->release_timeline;
+        release_point            = state->release_point;
+        state->acquire_timeline  = NULL;
+        state->acquire_point     = 0;
+        state->has_acquire_point = false;
+        state->release_timeline  = NULL;
+        state->release_point     = 0;
+        state->has_release_point = false;
+    } else {
+        wayland_drm_syncobj_clear_state(state);
+    }
+
     if (state->has_buffer_scale) {
         surface->buffer_scale   = state->buffer_scale;
         state->has_buffer_scale = false;
@@ -673,10 +733,30 @@ static void wayland_surface_apply_state(Wayland_Surface *surface, Wayland_Surfac
                             wl_buffer_send_release(previous_buffer);
                         }
 
+                        wayland_drm_syncobj_surface_release_current(surface);
+
+                        if (surface->pending_acquire_sync_file_descriptor >= 0) {
+                            close(surface->pending_acquire_sync_file_descriptor);
+                            surface->pending_acquire_sync_file_descriptor = -1;
+                        }
+
+                        if (has_explicit_sync) {
+                            surface->pending_acquire_sync_file_descriptor = wayland_drm_syncobj_export_acquire_sync_file(acquire_timeline, acquire_point);
+                            surface->current_release_timeline             = wayland_drm_syncobj_timeline_ref(release_timeline);
+                            surface->current_release_point                = release_point;
+                            surface->has_current_release_point            = true;
+                            has_explicit_sync                             = false;
+                        }
+
                         surface->buffer_width  = dmabuf_buffer->width;
                         surface->buffer_height = dmabuf_buffer->height;
                         surface->mapped        = true;
                     } else {
+                        if (has_explicit_sync) {
+                            wayland_drm_syncobj_signal_release_point(release_timeline, release_point, -1);
+                            has_explicit_sync = false;
+                        }
+
                         wl_buffer_send_release(buffer_resource);
                         wayland_callback_list_fire_done(&state->release_callbacks, 0);
                     }
@@ -686,6 +766,18 @@ static void wayland_surface_apply_state(Wayland_Surface *surface, Wayland_Surfac
                 }
             }
         }
+    }
+
+    if (acquire_timeline != NULL) {
+        wayland_drm_syncobj_timeline_unref(acquire_timeline);
+    }
+
+    if (release_timeline != NULL) {
+        if (has_explicit_sync) {
+            wayland_drm_syncobj_signal_release_point(release_timeline, release_point, -1);
+        }
+
+        wayland_drm_syncobj_timeline_unref(release_timeline);
     }
 
     if (!wayland_surface_update_viewport_geometry(surface)) {
@@ -755,6 +847,16 @@ static void wayland_surface_destroy_handler(struct wl_resource *resource) {
     if (surface->viewport != NULL) {
         surface->viewport->surface = NULL;
         surface->viewport          = NULL;
+    }
+
+    if (surface->syncobj_surface != NULL) {
+        surface->syncobj_surface->surface = NULL;
+        surface->syncobj_surface          = NULL;
+    }
+
+    if (surface->pending_acquire_sync_file_descriptor >= 0) {
+        close(surface->pending_acquire_sync_file_descriptor);
+        surface->pending_acquire_sync_file_descriptor = -1;
     }
 
     if (surface->xdg_surface != NULL) {
@@ -1026,8 +1128,10 @@ static void wayland_compositor_create_surface_request(struct wl_client *client, 
     surface->buffer_scale                    = 1;
     surface->buffer_transform                = WL_OUTPUT_TRANSFORM_NORMAL;
     surface->source_rectangle                = (Rectangle_Float) { 0.0f, 0.0f, 1.0f, 1.0f };
-    surface->last_preferred_buffer_scale     = 1;
-    surface->last_preferred_buffer_transform = WL_OUTPUT_TRANSFORM_NORMAL;
+    surface->last_preferred_buffer_scale         = 1;
+    surface->last_preferred_buffer_transform     = WL_OUTPUT_TRANSFORM_NORMAL;
+    surface->pending_acquire_sync_file_descriptor = -1;
+    surface->last_render_sync_file_descriptor     = -1;
 
     wayland_surface_state_initialize(&surface->pending);
     wl_list_init(&surface->pending_frame_callbacks);

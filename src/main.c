@@ -262,6 +262,7 @@ int main(int argc, char *argv[]) {
     }
 
     wayland_drm_lease_initialize();
+    wayland_drm_syncobj_initialize();
 
     fprintf(stderr, "window_manager %s running on %s (%s backend, WAYLAND_DISPLAY=%s, terminal=%s)\n",
             WINDOW_MANAGER_VERSION, platform_get_operating_system_name(), selected_backend->name,
