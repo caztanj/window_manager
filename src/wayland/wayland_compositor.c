@@ -209,8 +209,12 @@ static void wayland_surface_state_reset(Wayland_Surface_State *state) {
     state->has_damage               = false;
     state->has_input_region_update  = false;
     state->has_input_region         = false;
-    state->has_opaque_region_update = false;
-    state->has_opaque_region        = false;
+    state->has_opaque_region_update        = false;
+    state->has_opaque_region               = false;
+    state->has_viewport_source_update      = false;
+    state->has_viewport_source             = false;
+    state->has_viewport_destination_update = false;
+    state->has_viewport_destination        = false;
 }
 
 static void wayland_surface_state_merge_into(Wayland_Surface_State *destination, Wayland_Surface_State *source) {
@@ -288,6 +292,24 @@ static void wayland_surface_state_merge_into(Wayland_Surface_State *destination,
             wl_list_insert_list(destination->presentation_feedbacks.prev, &source->presentation_feedbacks);
             wl_list_init(&source->presentation_feedbacks);
         }
+    }
+
+    if (source->has_viewport_source_update) {
+        destination->has_viewport_source_update = true;
+        destination->has_viewport_source        = source->has_viewport_source;
+        destination->viewport_source_x          = source->viewport_source_x;
+        destination->viewport_source_y          = source->viewport_source_y;
+        destination->viewport_source_width      = source->viewport_source_width;
+        destination->viewport_source_height     = source->viewport_source_height;
+        source->has_viewport_source_update      = false;
+    }
+
+    if (source->has_viewport_destination_update) {
+        destination->has_viewport_destination_update = true;
+        destination->has_viewport_destination        = source->has_viewport_destination;
+        destination->viewport_destination_width      = source->viewport_destination_width;
+        destination->viewport_destination_height     = source->viewport_destination_height;
+        source->has_viewport_destination_update      = false;
     }
 }
 
@@ -422,6 +444,73 @@ static void wayland_surface_apply_cached_children(Wayland_Surface *parent, struc
     }
 }
 
+static bool wayland_surface_update_viewport_geometry(Wayland_Surface *surface) {
+    if (surface->has_viewport_source && !surface->has_viewport_destination) {
+        if ((surface->viewport_source_width & 0xFF) != 0 || (surface->viewport_source_height & 0xFF) != 0) {
+            if (surface->viewport != NULL && surface->viewport->resource != NULL) {
+                wl_resource_post_error(surface->viewport->resource, WP_VIEWPORT_ERROR_BAD_SIZE, "source size must be integer when destination is unset");
+            }
+
+            return false;
+        }
+    }
+
+    if (!surface->mapped || surface->buffer_width <= 0 || surface->buffer_height <= 0) {
+        surface->source_rectangle = (Rectangle_Float) { 0.0f, 0.0f, 1.0f, 1.0f };
+        return true;
+    }
+
+    int transformed_width  = surface->buffer_width;
+    int transformed_height = surface->buffer_height;
+
+    if (wayland_buffer_transform_swaps_dimensions(surface->buffer_transform)) {
+        int temporary      = transformed_width;
+        transformed_width  = transformed_height;
+        transformed_height = temporary;
+    }
+
+    int scale = MAX(1, surface->buffer_scale);
+
+    if (surface->has_viewport_source) {
+        s64 source_right_scaled  = ((s64)surface->viewport_source_x + (s64)surface->viewport_source_width) * (s64)scale;
+        s64 source_bottom_scaled = ((s64)surface->viewport_source_y + (s64)surface->viewport_source_height) * (s64)scale;
+
+        if (source_right_scaled > (s64)transformed_width * 256 ||
+            source_bottom_scaled > (s64)transformed_height * 256) {
+            if (surface->viewport != NULL && surface->viewport->resource != NULL) {
+                wl_resource_post_error(surface->viewport->resource, WP_VIEWPORT_ERROR_OUT_OF_BUFFER, "viewport source extends outside buffer");
+            }
+
+            return false;
+        }
+
+        float64 content_width  = (float64)transformed_width / (float64)scale;
+        float64 content_height = (float64)transformed_height / (float64)scale;
+
+        surface->source_rectangle = (Rectangle_Float) {
+            .x      = (float32)(wl_fixed_to_double(surface->viewport_source_x) / content_width),
+            .y      = (float32)(wl_fixed_to_double(surface->viewport_source_y) / content_height),
+            .width  = (float32)(wl_fixed_to_double(surface->viewport_source_width) / content_width),
+            .height = (float32)(wl_fixed_to_double(surface->viewport_source_height) / content_height),
+        };
+    } else {
+        surface->source_rectangle = (Rectangle_Float) { 0.0f, 0.0f, 1.0f, 1.0f };
+    }
+
+    if (surface->has_viewport_destination) {
+        surface->width  = MAX(1, surface->viewport_destination_width);
+        surface->height = MAX(1, surface->viewport_destination_height);
+    } else if (surface->has_viewport_source) {
+        surface->width  = MAX(1, wl_fixed_to_int(surface->viewport_source_width));
+        surface->height = MAX(1, wl_fixed_to_int(surface->viewport_source_height));
+    } else {
+        surface->width  = MAX(1, transformed_width / scale);
+        surface->height = MAX(1, transformed_height / scale);
+    }
+
+    return true;
+}
+
 static void wayland_surface_apply_state(Wayland_Surface *surface, Wayland_Surface_State *state) {
     if (surface == NULL || state == NULL) return;
 
@@ -449,6 +538,22 @@ static void wayland_surface_apply_state(Wayland_Surface *surface, Wayland_Surfac
     if (state->has_buffer_transform) {
         surface->buffer_transform   = state->buffer_transform;
         state->has_buffer_transform = false;
+    }
+
+    if (state->has_viewport_source_update) {
+        surface->has_viewport_source      = state->has_viewport_source;
+        surface->viewport_source_x        = state->viewport_source_x;
+        surface->viewport_source_y        = state->viewport_source_y;
+        surface->viewport_source_width    = state->viewport_source_width;
+        surface->viewport_source_height   = state->viewport_source_height;
+        state->has_viewport_source_update = false;
+    }
+
+    if (state->has_viewport_destination_update) {
+        surface->has_viewport_destination      = state->has_viewport_destination;
+        surface->viewport_destination_width    = state->viewport_destination_width;
+        surface->viewport_destination_height   = state->viewport_destination_height;
+        state->has_viewport_destination_update = false;
     }
 
     if (state->has_offset) {
@@ -479,20 +584,23 @@ static void wayland_surface_apply_state(Wayland_Surface *surface, Wayland_Surfac
         if (buffer_resource == NULL) {
             wayland_surface_release_current_buffer(surface);
             renderer_destroy_texture(&surface->texture);
+            surface->buffer_width    = 0;
+            surface->buffer_height   = 0;
             surface->width           = 0;
             surface->height          = 0;
             surface->buffer_offset_x = 0;
             surface->buffer_offset_y = 0;
             surface->mapped          = false;
         } else {
-            int scale = MAX(1, surface->buffer_scale);
+            bool has_viewport                = (surface->has_viewport_source || surface->has_viewport_destination);
+            int scale                        = MAX(1, surface->buffer_scale);
             struct wl_shm_buffer *shm_buffer = wl_shm_buffer_get(buffer_resource);
 
             if (shm_buffer != NULL) {
                 int buffer_width  = wl_shm_buffer_get_width(shm_buffer);
                 int buffer_height = wl_shm_buffer_get_height(shm_buffer);
 
-                if (surface->resource != NULL && ((buffer_width % scale) != 0 || (buffer_height % scale) != 0)) {
+                if (!has_viewport && surface->resource != NULL && ((buffer_width % scale) != 0 || (buffer_height % scale) != 0)) {
                     wl_resource_post_error(surface->resource, WL_SURFACE_ERROR_INVALID_SIZE, "buffer size is not divisible by buffer_scale");
                     return;
                 }
@@ -511,24 +619,15 @@ static void wayland_surface_apply_state(Wayland_Surface *surface, Wayland_Surfac
                 wayland_callback_list_fire_done(&state->release_callbacks, 0);
 
                 if (uploaded) {
-                    int logical_width  = MAX(1, buffer_width / scale);
-                    int logical_height = MAX(1, buffer_height / scale);
-
-                    if (wayland_buffer_transform_swaps_dimensions(surface->buffer_transform)) {
-                        int temporary  = logical_width;
-                        logical_width  = logical_height;
-                        logical_height = temporary;
-                    }
-
-                    surface->width  = logical_width;
-                    surface->height = logical_height;
-                    surface->mapped = true;
+                    surface->buffer_width  = buffer_width;
+                    surface->buffer_height = buffer_height;
+                    surface->mapped        = true;
                 }
             } else {
                 Wayland_Dmabuf_Buffer *dmabuf_buffer = wayland_dmabuf_buffer_from_resource(buffer_resource);
 
                 if (dmabuf_buffer != NULL) {
-                    if (surface->resource != NULL && ((dmabuf_buffer->width % scale) != 0 || (dmabuf_buffer->height % scale) != 0)) {
+                    if (!has_viewport && surface->resource != NULL && ((dmabuf_buffer->width % scale) != 0 || (dmabuf_buffer->height % scale) != 0)) {
                         wl_resource_post_error(surface->resource, WL_SURFACE_ERROR_INVALID_SIZE, "dmabuf size is not divisible by buffer_scale");
                         return;
                     }
@@ -565,18 +664,9 @@ static void wayland_surface_apply_state(Wayland_Surface *surface, Wayland_Surfac
                             wl_buffer_send_release(previous_buffer);
                         }
 
-                        int logical_width  = MAX(1, dmabuf_buffer->width / scale);
-                        int logical_height = MAX(1, dmabuf_buffer->height / scale);
-
-                        if (wayland_buffer_transform_swaps_dimensions(surface->buffer_transform)) {
-                            int temporary  = logical_width;
-                            logical_width  = logical_height;
-                            logical_height = temporary;
-                        }
-
-                        surface->width  = logical_width;
-                        surface->height = logical_height;
-                        surface->mapped = true;
+                        surface->buffer_width  = dmabuf_buffer->width;
+                        surface->buffer_height = dmabuf_buffer->height;
+                        surface->mapped        = true;
                     } else {
                         wl_buffer_send_release(buffer_resource);
                         wayland_callback_list_fire_done(&state->release_callbacks, 0);
@@ -587,6 +677,10 @@ static void wayland_surface_apply_state(Wayland_Surface *surface, Wayland_Surfac
                 }
             }
         }
+    }
+
+    if (!wayland_surface_update_viewport_geometry(surface)) {
+        return;
     }
 
     state->has_damage = false;
@@ -645,6 +739,11 @@ static void wayland_surface_destroy_handler(struct wl_resource *resource) {
 
     if (wayland_state->drag_icon == surface) {
         wayland_state->drag_icon = NULL;
+    }
+
+    if (surface->viewport != NULL) {
+        surface->viewport->surface = NULL;
+        surface->viewport          = NULL;
     }
 
     if (surface->xdg_surface != NULL) {
@@ -910,6 +1009,7 @@ static void wayland_compositor_create_surface_request(struct wl_client *client, 
     surface->resource                        = surface_resource;
     surface->buffer_scale                    = 1;
     surface->buffer_transform                = WL_OUTPUT_TRANSFORM_NORMAL;
+    surface->source_rectangle                = (Rectangle_Float) { 0.0f, 0.0f, 1.0f, 1.0f };
     surface->last_preferred_buffer_scale     = 1;
     surface->last_preferred_buffer_transform = WL_OUTPUT_TRANSFORM_NORMAL;
 

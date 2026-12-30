@@ -102,6 +102,7 @@ Protocols advertised by the compositor:
 | `xdg-decoration-unstable-v1` | `zxdg_decoration_manager_v1` | 1 | Always configures server-side decorations (`server_side`) |
 | `linux-dmabuf-v1` | `zwp_linux_dmabuf_v1` | 4 | DMA-BUF import, `create`/`create_immed`, legacy format/modifier events (v1–v3), format table/tranche feedback (v4) |
 | `presentation-time` | `wp_presentation` | 1 | `CLOCK_MONOTONIC` presentation clock, `wp_presentation_feedback` (`sync_output`, `presented`, `discarded`, DRM page-flip timestamps/sequence/flags) |
+| `viewporter` | `wp_viewporter` | 1 | Surface cropping (`set_source`) and scaling (`set_destination`) with `buffer_scale`/`buffer_transform` ordering and full error validation |
 
 ## Layout
 

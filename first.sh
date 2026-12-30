@@ -229,10 +229,14 @@ generate_protocol_file "private-code" "protocols/xdg-decoration-unstable-v1.xml"
 generate_protocol_file "server-header" "protocols/presentation-time.xml" "$protocol_directory/presentation-time-server-protocol.h"
 generate_protocol_file "private-code" "protocols/presentation-time.xml" "$protocol_directory/presentation-time-protocol.c"
 
+generate_protocol_file "server-header" "protocols/viewporter.xml" "$protocol_directory/viewporter-server-protocol.h"
+generate_protocol_file "private-code" "protocols/viewporter.xml" "$protocol_directory/viewporter-protocol.c"
+
 compile_protocol_object "$protocol_directory/xdg-shell-protocol.c" "$protocol_directory/xdg-shell-protocol.o"
 compile_protocol_object "$protocol_directory/linux-dmabuf-v1-protocol.c" "$protocol_directory/linux-dmabuf-v1-protocol.o"
 compile_protocol_object "$protocol_directory/xdg-decoration-unstable-v1-protocol.c" "$protocol_directory/xdg-decoration-unstable-v1-protocol.o"
 compile_protocol_object "$protocol_directory/presentation-time-protocol.c" "$protocol_directory/presentation-time-protocol.o"
+compile_protocol_object "$protocol_directory/viewporter-protocol.c" "$protocol_directory/viewporter-protocol.o"
 
 if [ "$enable_nested" -eq 1 ]; then
     generate_protocol_file "client-header" "protocols/xdg-shell.xml" "$protocol_directory/xdg-shell-client-protocol.h"
@@ -300,6 +304,7 @@ printf "Building window_manager %s (%s, os=%s, nested=%d, drm=%d, udev=%d, freet
     "$protocol_directory/linux-dmabuf-v1-protocol.o" \
     "$protocol_directory/xdg-decoration-unstable-v1-protocol.o" \
     "$protocol_directory/presentation-time-protocol.o" \
+    "$protocol_directory/viewporter-protocol.o" \
     -o "$output_directory/window_manager" \
     $optimization_flags "$version_define" $define_flags \
     -I"$protocol_directory" $include_flags $library_flags \

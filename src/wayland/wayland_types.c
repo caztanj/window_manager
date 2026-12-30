@@ -9,6 +9,7 @@
 #include "linux-dmabuf-v1-server-protocol.h"
 #include "xdg-decoration-unstable-v1-server-protocol.h"
 #include "presentation-time-server-protocol.h"
+#include "viewporter-server-protocol.h"
 
 #define MAXIMUM_DMABUF_PLANES 4
 #define MAXIMUM_PENDING_XDG_CONFIGURES 64
@@ -86,6 +87,11 @@ typedef struct wayland_presentation_feedback {
     struct wl_resource *resource;
 } Wayland_Presentation_Feedback;
 
+typedef struct wayland_viewport {
+    struct wl_resource *resource;
+    Wayland_Surface *surface;
+} Wayland_Viewport;
+
 typedef struct wayland_region_data {
     Rectangle_Integer rectangles[MAXIMUM_REGION_RECTANGLES];
     int rectangle_count;
@@ -115,6 +121,16 @@ typedef struct wayland_surface_state {
     bool has_opaque_region_update;
     bool has_opaque_region;
     Wayland_Region_Data opaque_region;
+    bool has_viewport_source_update;
+    bool has_viewport_source;
+    wl_fixed_t viewport_source_x;
+    wl_fixed_t viewport_source_y;
+    wl_fixed_t viewport_source_width;
+    wl_fixed_t viewport_source_height;
+    bool has_viewport_destination_update;
+    bool has_viewport_destination;
+    int viewport_destination_width;
+    int viewport_destination_height;
     struct wl_list frame_callbacks;
     struct wl_list release_callbacks;
     struct wl_list presentation_feedbacks;
@@ -144,6 +160,7 @@ struct wayland_surface {
     Wayland_Surface_Role role;
     void *role_object;
     Wayland_Xdg_Surface *xdg_surface;
+    Wayland_Viewport *viewport;
 
     Wayland_Surface_State pending;
     struct wl_resource *current_buffer_resource;
@@ -152,12 +169,23 @@ struct wayland_surface {
     bool current_buffer_is_dmabuf;
 
     Renderer_Texture texture;
+    int buffer_width;
+    int buffer_height;
     int width;
     int height;
     int buffer_scale;
     u32 buffer_transform;
     int buffer_offset_x;
     int buffer_offset_y;
+    bool has_viewport_source;
+    wl_fixed_t viewport_source_x;
+    wl_fixed_t viewport_source_y;
+    wl_fixed_t viewport_source_width;
+    wl_fixed_t viewport_source_height;
+    bool has_viewport_destination;
+    int viewport_destination_width;
+    int viewport_destination_height;
+    Rectangle_Float source_rectangle;
     bool has_input_region;
     Wayland_Region_Data input_region;
     bool has_opaque_region;
@@ -367,6 +395,7 @@ struct wayland_state {
     struct wl_global *xdg_decoration_global;
     struct wl_global *dmabuf_global;
     struct wl_global *presentation_global;
+    struct wl_global *viewporter_global;
     struct wl_global *seat_global;
     struct wl_global *data_device_manager_global;
 
