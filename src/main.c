@@ -34,6 +34,8 @@ typedef struct cli_options {
     Modifier_Choice modifier_choice;
     const char *terminal_command;
     const char *startup_command;
+    float32 output_scale;
+    bool has_output_scale;
 } Cli_Options;
 
 static int signal_handler_quit_callback(int signal_number, void *user_data) {
@@ -75,7 +77,8 @@ static void print_cli_usage(const char *program_name) {
     printf(" (default: auto)\n");
     printf("  --mod super|alt           Override compositor modifier key\n");
     printf("  --terminal <command>      Override terminal command\n");
-    printf("  --startup <command>       Spawn command after Wayland socket starts\n\n");
+    printf("  --startup <command>       Spawn command after Wayland socket starts\n");
+    printf("  --scale <factor>          Override output scale factor (0.5..4.0)\n\n");
     printf("Keybindings (Mod = Alt when nested, Super on DRM/KMS):\n");
     printf("  Mod + Return              Spawn terminal\n");
     printf("  Mod + Q                   Close focused window\n");
@@ -155,6 +158,21 @@ static Cli_Parse_Status parse_cli_arguments(int argc, char *argv[], Cli_Options 
             continue;
         }
 
+        if (strcmp(argument, "--scale") == 0 && i + 1 < argc) {
+            const char *value    = argv[++i];
+            String value_string  = string_from_cstring(value);
+            float32 parsed_scale = 0.0f;
+
+            if (!parse_strict_float(value_string, &parsed_scale) || parsed_scale < 0.5f || parsed_scale > 4.0f) {
+                fprintf(stderr, "Error: invalid scale '%s' (expected number between 0.5 and 4.0)\n", value);
+                return CLI_PARSE_EXIT_ERROR;
+            }
+
+            output_options->output_scale     = parsed_scale;
+            output_options->has_output_scale = true;
+            continue;
+        }
+
         fprintf(stderr, "Error: unknown option '%s'\n", argument);
         fprintf(stderr, "Try '%s --help' for more information.\n", display_name);
         return CLI_PARSE_EXIT_ERROR;
@@ -216,6 +234,10 @@ int main(int argc, char *argv[]) {
 
     if (cli_options.terminal_command != NULL && cli_options.terminal_command[0] != '\0') {
         snprintf(settings.terminal_command, sizeof(settings.terminal_command), "%s", cli_options.terminal_command);
+    }
+
+    if (cli_options.has_output_scale) {
+        settings.output_scale = cli_options.output_scale;
     }
 
     const Display_Backend *selected_backend = select_display_backend(cli_options.backend_name);

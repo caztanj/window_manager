@@ -7,7 +7,7 @@ static bool wayland_image_copy_capture_is_supported_shm_format(u32 format) {
            format == WL_SHM_FORMAT_XBGR8888;
 }
 
-static bool wayland_image_copy_capture_software_render_to_shm(const Scene_Command_Buffer *command_buffer, void *pixels, int width, int height, int stride, u32 wayland_shm_format) {
+static bool wayland_image_copy_capture_software_render_to_shm(const Scene_Command_Buffer *command_buffer, int logical_width, int logical_height, void *pixels, int width, int height, int stride, u32 wayland_shm_format) {
     if (command_buffer == NULL || pixels == NULL || width <= 0 || height <= 0 || stride < width * 4) {
         return false;
     }
@@ -15,6 +15,9 @@ static bool wayland_image_copy_capture_software_render_to_shm(const Scene_Comman
     if (!wayland_image_copy_capture_is_supported_shm_format(wayland_shm_format)) {
         return false;
     }
+
+    float32 scale_x = (logical_width > 0) ? ((float32)width / (float32)logical_width) : 1.0f;
+    float32 scale_y = (logical_height > 0) ? ((float32)height / (float32)logical_height) : 1.0f;
 
     bool swap_red_blue = (wayland_shm_format == WL_SHM_FORMAT_ARGB8888 || wayland_shm_format == WL_SHM_FORMAT_XRGB8888);
     bool force_opaque  = (wayland_shm_format == WL_SHM_FORMAT_XRGB8888 || wayland_shm_format == WL_SHM_FORMAT_XBGR8888);
@@ -41,11 +44,16 @@ static bool wayland_image_copy_capture_software_render_to_shm(const Scene_Comman
 
             case SCENE_COMMAND_PUSH_CLIP: {
                 if (clip_depth < 32) {
+                    int clip_left   = (int)floorf(command->rectangle.x * scale_x);
+                    int clip_top    = (int)floorf(command->rectangle.y * scale_y);
+                    int clip_right  = (int)ceilf((command->rectangle.x + command->rectangle.width) * scale_x);
+                    int clip_bottom = (int)ceilf((command->rectangle.y + command->rectangle.height) * scale_y);
+
                     Rectangle_Integer next_clip = {
-                        .x      = (int)command->rectangle.x,
-                        .y      = (int)command->rectangle.y,
-                        .width  = MAX(0, (int)(command->rectangle.width + 0.5f)),
-                        .height = MAX(0, (int)(command->rectangle.height + 0.5f)),
+                        .x      = clip_left,
+                        .y      = clip_top,
+                        .width  = MAX(0, clip_right - clip_left),
+                        .height = MAX(0, clip_bottom - clip_top),
                     };
                     clip_stack[clip_depth++] = next_clip;
                 }
@@ -62,10 +70,10 @@ static bool wayland_image_copy_capture_software_render_to_shm(const Scene_Comman
             }
 
             case SCENE_COMMAND_SOLID_RECTANGLE: {
-                int start_x = MAX(0, (int)command->rectangle.x);
-                int start_y = MAX(0, (int)command->rectangle.y);
-                int end_x   = MIN(width, (int)(command->rectangle.x + command->rectangle.width + 0.5f));
-                int end_y   = MIN(height, (int)(command->rectangle.y + command->rectangle.height + 0.5f));
+                int start_x = MAX(0, (int)floorf(command->rectangle.x * scale_x));
+                int start_y = MAX(0, (int)floorf(command->rectangle.y * scale_y));
+                int end_x   = MIN(width, (int)ceilf((command->rectangle.x + command->rectangle.width) * scale_x));
+                int end_y   = MIN(height, (int)ceilf((command->rectangle.y + command->rectangle.height) * scale_y));
 
                 if (clip_depth > 0) {
                     Rectangle_Integer clip = clip_stack[clip_depth - 1];
@@ -164,8 +172,8 @@ static bool wayland_image_copy_capture_get_target_dimensions(Wayland_Image_Captu
     if (kind == WAYLAND_IMAGE_CAPTURE_SOURCE_KIND_OUTPUT) {
         if (output == NULL || !output->enabled) return false;
 
-        if (output_width != NULL) *output_width = MAX(1, output->width);
-        if (output_height != NULL) *output_height = MAX(1, output->height);
+        if (output_width != NULL) *output_width = MAX(1, output->physical_width);
+        if (output_height != NULL) *output_height = MAX(1, output->physical_height);
         return true;
     }
 
@@ -409,16 +417,25 @@ static void wayland_image_copy_capture_frame_execute(void *user_data) {
     Scene_Command_Buffer command_buffer = { 0 };
     int rendered_width                  = expected_width;
     int rendered_height                 = expected_height;
+    int logical_width                   = expected_width;
+    int logical_height                  = expected_height;
 
     if (kind == WAYLAND_IMAGE_CAPTURE_SOURCE_KIND_OUTPUT) {
+        logical_width  = MAX(1, output->width);
+        logical_height = MAX(1, output->height);
         scene_build_for_output_with_options(output, &command_buffer, paint_cursors);
     } else if (kind == WAYLAND_IMAGE_CAPTURE_SOURCE_KIND_TOPLEVEL) {
         if (!scene_build_for_window(window, &command_buffer, paint_cursors, &rendered_width, &rendered_height)) {
             wayland_image_copy_capture_frame_fail(frame, EXT_IMAGE_COPY_CAPTURE_FRAME_V1_FAILURE_REASON_STOPPED);
             return;
         }
+
+        logical_width  = rendered_width;
+        logical_height = rendered_height;
     } else if (kind == WAYLAND_IMAGE_CAPTURE_SOURCE_KIND_CURSOR) {
         scene_build_for_cursor(&command_buffer, &rendered_width, &rendered_height);
+        logical_width  = rendered_width;
+        logical_height = rendered_height;
     } else {
         wayland_image_copy_capture_frame_fail(frame, EXT_IMAGE_COPY_CAPTURE_FRAME_V1_FAILURE_REASON_STOPPED);
         return;
@@ -434,9 +451,9 @@ static void wayland_image_copy_capture_frame_execute(void *user_data) {
         void *pixels      = wl_shm_buffer_get_data(shm_buffer);
 
         if (active_renderer != NULL) {
-            render_succeeded = renderer_render_scene_to_shm(&command_buffer, pixels, rendered_width, rendered_height, buffer_stride, buffer_format);
+            render_succeeded = renderer_render_scene_to_shm_scaled(&command_buffer, logical_width, logical_height, pixels, rendered_width, rendered_height, buffer_stride, buffer_format);
         } else {
-            render_succeeded = wayland_image_copy_capture_software_render_to_shm(&command_buffer, pixels, rendered_width, rendered_height, buffer_stride, buffer_format);
+            render_succeeded = wayland_image_copy_capture_software_render_to_shm(&command_buffer, logical_width, logical_height, pixels, rendered_width, rendered_height, buffer_stride, buffer_format);
         }
 
         wl_shm_buffer_end_access(shm_buffer);
@@ -444,7 +461,7 @@ static void wayland_image_copy_capture_frame_execute(void *user_data) {
         Wayland_Dmabuf_Buffer *dmabuf_buffer = wayland_dmabuf_buffer_from_resource(frame->buffer_resource);
 
         if (dmabuf_buffer != NULL) {
-            render_succeeded = renderer_render_scene_to_dmabuf(&command_buffer, dmabuf_buffer);
+            render_succeeded = renderer_render_scene_to_dmabuf_scaled(&command_buffer, logical_width, logical_height, dmabuf_buffer);
         }
     }
 
@@ -791,8 +808,17 @@ static bool wayland_image_copy_capture_evaluate_cursor(Wayland_Image_Copy_Captur
 
     if (!intersects) return false;
 
-    if (output_position_x != NULL) *output_position_x = (int)local_x;
-    if (output_position_y != NULL) *output_position_y = (int)local_y;
+    if (cursor_session->kind == WAYLAND_IMAGE_CAPTURE_SOURCE_KIND_OUTPUT && cursor_session->output != NULL) {
+        float32 scale_x = (cursor_session->output->width > 0) ? ((float32)cursor_session->output->physical_width / (float32)cursor_session->output->width) : 1.0f;
+        float32 scale_y = (cursor_session->output->height > 0) ? ((float32)cursor_session->output->physical_height / (float32)cursor_session->output->height) : 1.0f;
+
+        if (output_position_x != NULL) *output_position_x = (int)(local_x * scale_x + 0.5f);
+        if (output_position_y != NULL) *output_position_y = (int)(local_y * scale_y + 0.5f);
+    } else {
+        if (output_position_x != NULL) *output_position_x = (int)local_x;
+        if (output_position_y != NULL) *output_position_y = (int)local_y;
+    }
+
     if (output_hotspot_x != NULL) *output_hotspot_x = hotspot_x;
     if (output_hotspot_y != NULL) *output_hotspot_y = hotspot_y;
 

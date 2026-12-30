@@ -3,6 +3,8 @@ struct output {
     char name[64];
     int width;
     int height;
+    int physical_width;
+    int physical_height;
     int refresh_millihertz;
     float32 scale;
     u64 last_frame_time_nanoseconds;
@@ -94,6 +96,8 @@ void window_manager_handle_tablet_pad_ring(Wayland_Tablet_Pad *pad, u32 time_mil
 void window_manager_handle_tablet_pad_strip(Wayland_Tablet_Pad *pad, u32 time_milliseconds, u32 strip_index, bool has_position, u32 position_value, bool is_stop, bool is_finger_source);
 void window_manager_handle_tablet_pad_dial(Wayland_Tablet_Pad *pad, u32 time_milliseconds, u32 dial_index, s32 delta_value120);
 void window_manager_handle_output_resized(Output *output, int width, int height);
+void window_manager_handle_output_geometry_changed(Output *output, int physical_width, int physical_height, float32 scale);
+void window_manager_handle_output_scale_changed(Output *output, float32 scale);
 void window_manager_handle_output_frame(Output *output);
 Wayland_Drm_Lease_Connector *wayland_drm_lease_add_connector(u32 connector_identifier, const char *name, const char *description);
 void wayland_drm_lease_remove_connector(Wayland_Drm_Lease_Connector *connector);
@@ -121,18 +125,52 @@ void backend_state_shutdown(void) {
     backend_state->backend_data     = NULL;
 }
 
-Output *backend_register_output(const char *name, int width, int height, int refresh_millihertz, float32 scale, void *backend_data) {
+u32 backend_quantize_scale_120(float32 scale) {
+    if (scale <= 0.0f) return 120U;
+
+    float32 clamped = clamp_float32(scale, 0.5f, 4.0f);
+    return (u32)clamp_integer((int)(clamped * 120.0f + 0.5f), 60, 480);
+}
+
+float32 backend_normalize_scale(float32 scale) {
+    return (float32)backend_quantize_scale_120(scale) / 120.0f;
+}
+
+int backend_output_get_integer_scale(const Output *output) {
+    if (output == NULL) return 1;
+
+    return MAX(1, (int)ceilf(output->scale - 0.0001f));
+}
+
+u32 backend_output_get_fractional_scale_120(const Output *output) {
+    if (output == NULL) return 120U;
+
+    return backend_quantize_scale_120(output->scale);
+}
+
+void backend_output_recompute_logical_size(Output *output) {
+    if (output == NULL) return;
+
+    output->physical_width  = MAX(1, output->physical_width);
+    output->physical_height = MAX(1, output->physical_height);
+    output->scale           = backend_normalize_scale(output->scale);
+    output->width           = MAX(1, (int)((float32)output->physical_width / output->scale + 0.5f));
+    output->height          = MAX(1, (int)((float32)output->physical_height / output->scale + 0.5f));
+}
+
+Output *backend_register_output(const char *name, int physical_width, int physical_height, int refresh_millihertz, float32 scale, void *backend_data) {
     Output *output = memory_allocate(default_allocator, sizeof(Output));
 
     output->id                          = backend_state->next_output_id++;
-    output->width                       = MAX(1, width);
-    output->height                      = MAX(1, height);
+    output->physical_width              = MAX(1, physical_width);
+    output->physical_height             = MAX(1, physical_height);
     output->refresh_millihertz          = (refresh_millihertz > 0) ? refresh_millihertz : 60000;
-    output->scale                       = (scale > 0.0f) ? scale : 1.0f;
+    output->scale                       = backend_normalize_scale(scale);
     output->last_frame_time_nanoseconds = platform_get_time_nanoseconds();
     output->needs_repaint               = true;
     output->enabled                     = true;
     output->backend_data                = backend_data;
+    backend_output_recompute_logical_size(output);
     wl_list_init(&output->in_flight_presentation_feedbacks);
 
     snprintf(output->name, sizeof(output->name), "%s", (name != NULL && name[0] != '\0') ? name : "OUTPUT-1");

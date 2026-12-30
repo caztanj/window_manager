@@ -40,6 +40,7 @@ window_manager [options]
 - `--mod super|alt`: override the compositor modifier key
 - `--terminal <command>`: override the terminal command
 - `--startup <command>`: spawn a command after the Wayland socket starts
+- `--scale <factor>`: override output scale factor (`0.5`–`4.0`)
 
 ## Keybindings
 
@@ -68,10 +69,12 @@ Settings are read from `$XDG_CONFIG_HOME/window_manager/settings` (`~/.config/wi
 ```ini
 workspaces = 9
 clock_show_seconds = false
+output_scale = 0
 ```
 
 - `workspaces`: number of workspaces (`1`–`20`, default `9`)
 - `clock_show_seconds`: show seconds in the top bar clock (`true`/`false`, default `false`)
+- `output_scale`: output scale factor (`0` for auto, or `0.5`–`4.0`, default `0`)
 
 Custom keybindings go in a `[keybindings]` section in `settings` (or in `$XDG_CONFIG_HOME/window_manager/keybindings`):
 
@@ -104,6 +107,7 @@ Protocols advertised by the compositor:
 | `linux-dmabuf-v1` | `zwp_linux_dmabuf_v1` | 5 | DMA-BUF import, `create`/`create_immed`, deduplicated legacy format/modifier events (v1–v3), format table/tranche feedback (v4+), full v5 validation (uniform modifiers across planes, format/dimension/plane/bounds checks, `INTERLACED` rejection), expanded RGB/10-bit/YUV formats |
 | `presentation-time` | `wp_presentation` | 1 | `CLOCK_MONOTONIC` presentation clock, `wp_presentation_feedback` (`sync_output`, `presented`, `discarded`, DRM page-flip timestamps/sequence/flags) |
 | `viewporter` | `wp_viewporter` | 1 | Surface cropping (`set_source`) and scaling (`set_destination`) with `buffer_scale`/`buffer_transform` ordering and full error validation |
+| `fractional-scale-v1` | `wp_fractional_scale_manager_v1` | 1 | `wp_fractional_scale_v1` (`preferred_scale` in 1/120 units, deduplicated live updates, `fractional_scale_exists` validation, inert on surface destroy, destroy/recreate), end-to-end fractional output scaling (`output_scale`/`--scale`, logical vs. physical output geometry, `ceil(scale)` on `wl_output.scale`/`preferred_buffer_scale`, scaled GLES2 rendering & output capture, nested host fractional-scale client support) |
 | `tablet-v2` | `zwp_tablet_manager_v2` | 2 | Tablets (`name`, `id`, `path`, v2 `bustype`), tools (all axes, buttons, `set_cursor` with role validation & hotspot offset, pointer-emulation fallback), pads (groups, modes, `mode_switch`, buttons, rings, strips, v2 dials, `set_feedback`, focus tracking) |
 | `xdg-activation-v1` | `xdg_activation_v1` | 1 | `xdg_activation_token_v1` (single-use expiring tokens, serial/focus focus-stealing prevention, `already_used` validation, cross-workspace & pre-map activation, `XDG_ACTIVATION_TOKEN` propagation on spawn) |
 | `drm-lease-v1` | `wp_drm_lease_device_v1` | 1 | `wp_drm_lease_connector_v1`, `wp_drm_lease_request_v1`, `wp_drm_lease_v1` (`non-desktop` connector discovery with EDID descriptions, non-master `drm_fd`, `drmModeCreateLease`/`drmModeRevokeLease`, request validation errors, VT switch revocation) |

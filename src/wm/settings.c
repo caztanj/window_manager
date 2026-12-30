@@ -10,6 +10,7 @@ typedef enum {
 typedef struct settings {
     int workspace_count;
     bool clock_show_seconds;
+    float32 output_scale;
 
     int outer_gap;
     int inner_gap;
@@ -39,6 +40,7 @@ typedef struct settings {
 typedef enum {
     SETTING_BOOLEAN,
     SETTING_INTEGER,
+    SETTING_FLOAT,
 } Setting_Type;
 
 typedef struct setting_descriptor {
@@ -51,6 +53,9 @@ typedef struct setting_descriptor {
     int default_integer;
     int minimum_integer;
     int maximum_integer;
+    float32 default_float;
+    float32 minimum_float;
+    float32 maximum_float;
 } Setting_Descriptor;
 
 struct settings_state {
@@ -71,8 +76,9 @@ static inline void *get_setting_value_pointer(const Setting_Descriptor *descript
 }
 
 const Setting_Descriptor setting_descriptors[] = {
-    { "workspaces",         "Workspaces",         SETTING_INTEGER, offsetof(Settings, workspace_count),    true, false, DEFAULT_WORKSPACE_COUNT, 1, MAXIMUM_WORKSPACE_COUNT },
-    { "clock_show_seconds", "Show clock seconds", SETTING_BOOLEAN, offsetof(Settings, clock_show_seconds), true, false, 0,                       0, 0                       },
+    { "workspaces",         "Workspaces",         SETTING_INTEGER, offsetof(Settings, workspace_count),    true, false, DEFAULT_WORKSPACE_COUNT, 1, MAXIMUM_WORKSPACE_COUNT, 0.0f, 0.0f, 0.0f },
+    { "clock_show_seconds", "Show clock seconds", SETTING_BOOLEAN, offsetof(Settings, clock_show_seconds), true, false, 0,                       0, 0,                       0.0f, 0.0f, 0.0f },
+    { "output_scale",       "Output scale",       SETTING_FLOAT,   offsetof(Settings, output_scale),       true, false, 0,                       0, 0,                       0.0f, 0.0f, 4.0f },
 };
 
 const int setting_descriptor_count = (int)(sizeof(setting_descriptors) / sizeof(setting_descriptors[0]));
@@ -117,6 +123,8 @@ void apply_default_settings(void) {
             *(bool *)value_pointer = descriptor->default_boolean;
         } else if (descriptor->type == SETTING_INTEGER) {
             *(int *)value_pointer = descriptor->default_integer;
+        } else if (descriptor->type == SETTING_FLOAT) {
+            *(float32 *)value_pointer = descriptor->default_float;
         }
     }
 }
@@ -214,6 +222,45 @@ bool parse_strict_unsigned_integer(String text, int maximum_clamp, int *output_v
     return true;
 }
 
+bool parse_strict_float(String text, float32 *output_value) {
+    if (text.count <= 0 || output_value == NULL) return false;
+
+    float64 integer_part    = 0.0;
+    float64 fractional_part = 0.0;
+    float64 divisor         = 1.0;
+    bool seen_decimal_point = false;
+    bool seen_digit         = false;
+
+    for (int i = 0; i < text.count; i++) {
+        u8 byte = text.data[i];
+
+        if (byte == '.') {
+            if (seen_decimal_point) return false;
+            seen_decimal_point = true;
+            continue;
+        }
+
+        if (byte < '0' || byte > '9') return false;
+
+        seen_digit = true;
+        int digit  = (int)(byte - '0');
+
+        if (!seen_decimal_point) {
+            integer_part = integer_part * 10.0 + (float64)digit;
+        } else {
+            divisor *= 10.0;
+            fractional_part += (float64)digit / divisor;
+        }
+
+        if (integer_part > 1000.0) return false;
+    }
+
+    if (!seen_digit) return false;
+
+    *output_value = (float32)(integer_part + fractional_part);
+    return true;
+}
+
 bool save_settings_to_path(const char *path) {
     if (path == NULL) return false;
 
@@ -231,6 +278,9 @@ bool save_settings_to_path(const char *path) {
         } else if (descriptor->type == SETTING_INTEGER) {
             int value        = *(int *)value_pointer;
             formatted_length = snprintf(line_buffer, sizeof(line_buffer), "%s = %d\n", descriptor->key, value);
+        } else if (descriptor->type == SETTING_FLOAT) {
+            float32 value    = *(float32 *)value_pointer;
+            formatted_length = snprintf(line_buffer, sizeof(line_buffer), "%s = %.4g\n", descriptor->key, (double)value);
         }
 
         if (formatted_length > 0) {
@@ -328,6 +378,16 @@ void load_settings_from_path(const char *path) {
 
                 if (parse_strict_unsigned_integer(value, descriptor->maximum_integer, &parsed_value)) {
                     *(int *)value_pointer = MIN(MAX(parsed_value, descriptor->minimum_integer), descriptor->maximum_integer);
+                }
+            } else if (descriptor->type == SETTING_FLOAT) {
+                float32 parsed_value = 0.0f;
+
+                if (parse_strict_float(value, &parsed_value)) {
+                    if (parsed_value <= 0.0f) {
+                        *(float32 *)value_pointer = 0.0f;
+                    } else {
+                        *(float32 *)value_pointer = MIN(MAX(parsed_value, 0.5f), descriptor->maximum_float);
+                    }
                 }
             }
 

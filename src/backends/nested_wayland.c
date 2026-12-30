@@ -52,7 +52,7 @@ typedef struct nested_tablet_pad_info {
 
 typedef struct nested_wayland_host_callbacks {
     void *user_data;
-    void (*on_resize)(void *user_data, int width, int height);
+    void (*on_resize)(void *user_data, int physical_width, int physical_height, float scale);
     void (*on_close)(void *user_data);
     void (*on_key)(void *user_data, u32 time_milliseconds, u32 evdev_keycode, bool pressed);
     void (*on_keyboard_leave)(void *user_data);
@@ -75,13 +75,16 @@ typedef struct nested_wayland_host_callbacks {
     void (*on_tablet_pad_dial)(void *user_data, void *host_pad, u32 time_milliseconds, u32 dial_index, s32 delta_value120);
 } Nested_Wayland_Host_Callbacks;
 
-Nested_Wayland_Host *nested_wayland_host_create(const char *window_title, int width, int height, Nested_Wayland_Host_Callbacks callbacks);
+Nested_Wayland_Host *nested_wayland_host_create(const char *window_title, int width, int height, float override_scale, Nested_Wayland_Host_Callbacks callbacks);
 void nested_wayland_host_destroy(Nested_Wayland_Host *host);
 int nested_wayland_host_get_file_descriptor(Nested_Wayland_Host *host);
 void *nested_wayland_host_get_egl_display(Nested_Wayland_Host *host);
 void *nested_wayland_host_get_egl_context(Nested_Wayland_Host *host);
 int nested_wayland_host_get_width(Nested_Wayland_Host *host);
 int nested_wayland_host_get_height(Nested_Wayland_Host *host);
+int nested_wayland_host_get_physical_width(Nested_Wayland_Host *host);
+int nested_wayland_host_get_physical_height(Nested_Wayland_Host *host);
+float nested_wayland_host_get_scale(Nested_Wayland_Host *host);
 bool nested_wayland_host_dispatch(Nested_Wayland_Host *host);
 bool nested_wayland_host_begin_frame(Nested_Wayland_Host *host);
 bool nested_wayland_host_end_frame(Nested_Wayland_Host *host);
@@ -119,9 +122,9 @@ static void nested_backend_schedule_output_frame(Output *output) {
     }
 }
 
-static void nested_on_resize(void *user_data, int width, int height) {
+static void nested_on_resize(void *user_data, int physical_width, int physical_height, float scale) {
     Nested_Backend_Data *data = user_data;
-    window_manager_handle_output_resized(data->output, width, height);
+    window_manager_handle_output_geometry_changed(data->output, physical_width, physical_height, scale);
 }
 
 static void nested_on_close(void *user_data) {
@@ -146,8 +149,18 @@ static void nested_on_modifiers(void *user_data, u32 depressed, u32 latched, u32
 }
 
 static void nested_on_pointer_motion(void *user_data, u32 time_milliseconds, float64 x, float64 y) {
-    UNUSED(user_data);
-    window_manager_handle_pointer_motion_absolute(time_milliseconds, x, y);
+    Nested_Backend_Data *data = user_data;
+    float64 mapped_x          = x;
+    float64 mapped_y          = y;
+
+    if (data != NULL && data->output != NULL && data->host != NULL) {
+        int host_width  = MAX(1, nested_wayland_host_get_width(data->host));
+        int host_height = MAX(1, nested_wayland_host_get_height(data->host));
+        mapped_x        = x * ((float64)data->output->width / (float64)host_width);
+        mapped_y        = y * ((float64)data->output->height / (float64)host_height);
+    }
+
+    window_manager_handle_pointer_motion_absolute(time_milliseconds, mapped_x, mapped_y);
 }
 
 static void nested_on_pointer_button(void *user_data, u32 time_milliseconds, u32 button_code, bool pressed) {
@@ -219,7 +232,7 @@ static void nested_on_tablet_tool_removed(void *user_data, void *host_tool) {
 }
 
 static void nested_on_tablet_tool_frame(void *user_data, void *host_tablet, void *host_tool, const Nested_Tablet_Tool_Frame *frame) {
-    UNUSED(user_data);
+    Nested_Backend_Data *data = user_data;
 
     if (frame == NULL) return;
 
@@ -228,6 +241,16 @@ static void nested_on_tablet_tool_frame(void *user_data, void *host_tablet, void
 
     if (tool == NULL) return;
 
+    float64 mapped_x = frame->global_x;
+    float64 mapped_y = frame->global_y;
+
+    if (frame->has_position && data != NULL && data->output != NULL && data->host != NULL) {
+        int host_width  = MAX(1, nested_wayland_host_get_width(data->host));
+        int host_height = MAX(1, nested_wayland_host_get_height(data->host));
+        mapped_x        = frame->global_x * ((float64)data->output->width / (float64)host_width);
+        mapped_y        = frame->global_y * ((float64)data->output->height / (float64)host_height);
+    }
+
     Tablet_Tool_Frame_Event event = {
         .time_milliseconds    = frame->time_milliseconds,
         .has_proximity_change = frame->has_proximity_change,
@@ -235,8 +258,8 @@ static void nested_on_tablet_tool_frame(void *user_data, void *host_tablet, void
         .has_tip_change       = frame->has_tip_change,
         .tip_down             = frame->tip_down,
         .has_position         = frame->has_position,
-        .global_x             = frame->global_x,
-        .global_y             = frame->global_y,
+        .global_x             = mapped_x,
+        .global_y             = mapped_y,
         .has_pressure         = frame->has_pressure,
         .pressure_value       = frame->pressure_value,
         .has_distance         = frame->has_distance,
@@ -440,7 +463,7 @@ static bool nested_backend_initialize(struct wl_event_loop *event_loop) {
         .on_tablet_pad_dial        = nested_on_tablet_pad_dial,
     };
 
-    data->host = nested_wayland_host_create(title_buffer, 1280, 720, callbacks);
+    data->host = nested_wayland_host_create(title_buffer, 1280, 720, settings.output_scale, callbacks);
 
     if (data->host == NULL) {
         memory_free(default_allocator, data);
@@ -452,9 +475,11 @@ static bool nested_backend_initialize(struct wl_event_loop *event_loop) {
     data->host_event_source  = wl_event_loop_add_fd(event_loop, host_file_descriptor, WL_EVENT_READABLE, nested_host_event_handler, data);
 
     data->output = backend_register_output("NESTED-1",
-                                           nested_wayland_host_get_width(data->host),
-                                           nested_wayland_host_get_height(data->host),
-                                           60000, 1.0f, data);
+                                           nested_wayland_host_get_physical_width(data->host),
+                                           nested_wayland_host_get_physical_height(data->host),
+                                           60000,
+                                           nested_wayland_host_get_scale(data->host),
+                                           data);
 
     nested_backend_schedule_output_frame(data->output);
     return true;

@@ -1568,21 +1568,47 @@ void window_manager_handle_tablet_pad_dial(Wayland_Tablet_Pad *pad, u32 time_mil
     wayland_tablet_pad_send_dial(pad, time_milliseconds, dial_index, delta_value120);
 }
 
-void window_manager_handle_output_resized(Output *output, int width, int height) {
+void window_manager_handle_output_geometry_changed(Output *output, int physical_width, int physical_height, float32 scale) {
     if (output == NULL) return;
 
-    int clamped_width  = MAX(1, width);
-    int clamped_height = MAX(1, height);
+    int clamped_physical_width  = MAX(1, physical_width);
+    int clamped_physical_height = MAX(1, physical_height);
+    float32 normalized_scale    = backend_normalize_scale(scale);
+    int previous_width          = output->width;
+    int previous_height         = output->height;
+    int previous_physical_width = output->physical_width;
+    int previous_physical_height = output->physical_height;
+    float32 previous_scale      = output->scale;
 
-    if (output->width == clamped_width && output->height == clamped_height) return;
+    output->physical_width  = clamped_physical_width;
+    output->physical_height = clamped_physical_height;
+    output->scale           = normalized_scale;
+    backend_output_recompute_logical_size(output);
 
-    output->width  = clamped_width;
-    output->height = clamped_height;
+    if (previous_physical_width == output->physical_width &&
+        previous_physical_height == output->physical_height &&
+        previous_width == output->width &&
+        previous_height == output->height &&
+        previous_scale == output->scale) {
+        return;
+    }
 
     input_clamp_pointer_to_output();
     wayland_output_notify_mode_changed(output);
     layout_arrange_all_outputs();
     backend_schedule_all_outputs();
+}
+
+void window_manager_handle_output_scale_changed(Output *output, float32 scale) {
+    if (output == NULL) return;
+
+    window_manager_handle_output_geometry_changed(output, output->physical_width, output->physical_height, scale);
+}
+
+void window_manager_handle_output_resized(Output *output, int width, int height) {
+    if (output == NULL) return;
+
+    window_manager_handle_output_geometry_changed(output, width, height, output->scale);
 }
 
 void window_manager_handle_output_frame(Output *output) {
@@ -1619,7 +1645,7 @@ void window_manager_handle_output_frame(Output *output) {
     bool rendered_locked_frame          = wayland_session_lock_is_locked();
 
     scene_build_for_output(output, &command_buffer);
-    renderer_render_scene(&command_buffer, output->width, output->height);
+    renderer_render_scene_scaled(&command_buffer, output->width, output->height, output->physical_width, output->physical_height);
     wayland_drm_syncobj_record_rendered_surfaces_sync_file();
 
     wayland_presentation_queue_rendered_feedbacks(output);

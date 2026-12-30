@@ -10,6 +10,7 @@
 #include "xdg-decoration-unstable-v1-server-protocol.h"
 #include "presentation-time-server-protocol.h"
 #include "viewporter-server-protocol.h"
+#include "fractional-scale-v1-server-protocol.h"
 #include "tablet-v2-server-protocol.h"
 #include "xdg-activation-v1-server-protocol.h"
 #include "drm-lease-v1-server-protocol.h"
@@ -124,6 +125,14 @@ typedef struct wayland_viewport {
     struct wl_resource *resource;
     Wayland_Surface *surface;
 } Wayland_Viewport;
+
+typedef struct wayland_fractional_scale {
+    struct wl_list link;
+    struct wl_resource *resource;
+    Wayland_Surface *surface;
+    u32 last_sent_scale;
+    bool has_sent_scale;
+} Wayland_Fractional_Scale;
 
 typedef struct wayland_content_type {
     struct wl_resource *resource;
@@ -318,6 +327,7 @@ struct wayland_surface {
     bool has_xwayland_serial;
     u64 xwayland_serial;
     Wayland_Viewport *viewport;
+    Wayland_Fractional_Scale *fractional_scale;
     Wayland_Content_Type *content_type;
     u32 current_content_type;
     Wayland_Tearing_Control *tearing_control;
@@ -954,6 +964,7 @@ struct wayland_state {
     struct wl_global *dmabuf_global;
     struct wl_global *presentation_global;
     struct wl_global *viewporter_global;
+    struct wl_global *fractional_scale_manager_global;
     struct wl_global *tablet_manager_global;
     struct wl_global *xdg_activation_global;
     struct wl_global *drm_lease_device_global;
@@ -993,6 +1004,7 @@ struct wayland_state {
     struct wl_list drm_leases;
     struct wl_list drm_syncobj_timelines;
     struct wl_list session_locks;
+    struct wl_list fractional_scales;
     struct wl_list idle_notifications;
     struct wl_list foreign_toplevel_lists;
     struct wl_list foreign_toplevel_handles;

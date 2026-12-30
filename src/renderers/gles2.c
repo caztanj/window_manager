@@ -714,22 +714,32 @@ static const char *gles2_get_drm_render_node_path(void) {
     return state->render_node_path;
 }
 
-static void gles2_apply_scissor_rectangle(Rectangle_Float rectangle, int viewport_height) {
-    int scissor_x      = (int)rectangle.x;
-    int scissor_width  = MAX(0, (int)(rectangle.width + 0.5f));
-    int scissor_height = MAX(0, (int)(rectangle.height + 0.5f));
-    int scissor_y      = viewport_height - (int)rectangle.y - scissor_height;
+static void gles2_apply_scissor_rectangle(Rectangle_Float rectangle, int logical_width, int logical_height, int framebuffer_width, int framebuffer_height) {
+    float32 scale_x    = (logical_width > 0) ? ((float32)framebuffer_width / (float32)logical_width) : 1.0f;
+    float32 scale_y    = (logical_height > 0) ? ((float32)framebuffer_height / (float32)logical_height) : 1.0f;
+    int scissor_left   = (int)floorf(rectangle.x * scale_x);
+    int scissor_top    = (int)floorf(rectangle.y * scale_y);
+    int scissor_right  = (int)ceilf((rectangle.x + rectangle.width) * scale_x);
+    int scissor_bottom = (int)ceilf((rectangle.y + rectangle.height) * scale_y);
+    int scissor_width  = MAX(0, scissor_right - scissor_left);
+    int scissor_height = MAX(0, scissor_bottom - scissor_top);
+    int scissor_y      = framebuffer_height - scissor_bottom;
 
     glEnable(GL_SCISSOR_TEST);
-    glScissor(scissor_x, scissor_y, scissor_width, scissor_height);
+    glScissor(scissor_left, scissor_y, scissor_width, scissor_height);
 }
 
-static void gles2_render_scene(const Scene_Command_Buffer *command_buffer, int viewport_width, int viewport_height) {
+static void gles2_render_scene_scaled(const Scene_Command_Buffer *command_buffer, int logical_width, int logical_height, int framebuffer_width, int framebuffer_height) {
     Gles2_Renderer_State *state = gles2_state;
 
     if (state == NULL || command_buffer == NULL) return;
 
-    glViewport(0, 0, viewport_width, viewport_height);
+    logical_width      = MAX(1, logical_width);
+    logical_height     = MAX(1, logical_height);
+    framebuffer_width  = MAX(1, framebuffer_width);
+    framebuffer_height = MAX(1, framebuffer_height);
+
+    glViewport(0, 0, framebuffer_width, framebuffer_height);
     glDisable(GL_DEPTH_TEST);
     glDisable(GL_SCISSOR_TEST);
     glEnable(GL_BLEND);
@@ -752,7 +762,7 @@ static void gles2_render_scene(const Scene_Command_Buffer *command_buffer, int v
             case SCENE_COMMAND_PUSH_CLIP: {
                 if (clip_stack_depth < MAXIMUM_CLIP_STACK_DEPTH) {
                     clip_stack[clip_stack_depth++] = command->rectangle;
-                    gles2_apply_scissor_rectangle(command->rectangle, viewport_height);
+                    gles2_apply_scissor_rectangle(command->rectangle, logical_width, logical_height, framebuffer_width, framebuffer_height);
                 }
 
                 break;
@@ -764,7 +774,7 @@ static void gles2_render_scene(const Scene_Command_Buffer *command_buffer, int v
                 }
 
                 if (clip_stack_depth > 0) {
-                    gles2_apply_scissor_rectangle(clip_stack[clip_stack_depth - 1], viewport_height);
+                    gles2_apply_scissor_rectangle(clip_stack[clip_stack_depth - 1], logical_width, logical_height, framebuffer_width, framebuffer_height);
                 } else {
                     glDisable(GL_SCISSOR_TEST);
                 }
@@ -775,7 +785,7 @@ static void gles2_render_scene(const Scene_Command_Buffer *command_buffer, int v
             case SCENE_COMMAND_SOLID_RECTANGLE: {
                 glBlendFunc(command->premultiplied ? GL_ONE : GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
                 glUseProgram(state->solid_program.program_id);
-                glUniform2f(state->solid_program.uniform_resolution, (float32)viewport_width, (float32)viewport_height);
+                glUniform2f(state->solid_program.uniform_resolution, (float32)logical_width, (float32)logical_height);
                 glUniform4f(state->solid_program.uniform_rectangle, command->rectangle.x, command->rectangle.y, command->rectangle.width, command->rectangle.height);
                 glUniform4f(state->solid_program.uniform_color, command->color.red, command->color.green, command->color.blue, command->color.alpha);
                 glUniform1f(state->solid_program.uniform_opacity, command->opacity);
@@ -802,7 +812,7 @@ static void gles2_render_scene(const Scene_Command_Buffer *command_buffer, int v
                 glActiveTexture(GL_TEXTURE0);
                 glBindTexture((GLenum)command->texture.target, (GLuint)command->texture.texture_id);
                 glUniform1i(program->uniform_texture, 0);
-                glUniform2f(program->uniform_resolution, (float32)viewport_width, (float32)viewport_height);
+                glUniform2f(program->uniform_resolution, (float32)logical_width, (float32)logical_height);
                 glUniform4f(program->uniform_rectangle, command->rectangle.x, command->rectangle.y, command->rectangle.width, command->rectangle.height);
                 glUniform4f(program->uniform_source_uv, command->source_rectangle.x, command->source_rectangle.y, command->source_rectangle.width, command->source_rectangle.height);
                 glUniform1f(program->uniform_opacity, command->opacity);
@@ -844,7 +854,11 @@ static void gles2_render_scene(const Scene_Command_Buffer *command_buffer, int v
     glBindBuffer(GL_ARRAY_BUFFER, 0);
 }
 
-static bool gles2_render_scene_to_shm(const Scene_Command_Buffer *command_buffer, void *pixels, int width, int height, int stride, u32 wayland_shm_format) {
+static void gles2_render_scene(const Scene_Command_Buffer *command_buffer, int viewport_width, int viewport_height) {
+    gles2_render_scene_scaled(command_buffer, viewport_width, viewport_height, viewport_width, viewport_height);
+}
+
+static bool gles2_render_scene_to_shm_scaled(const Scene_Command_Buffer *command_buffer, int logical_width, int logical_height, void *pixels, int width, int height, int stride, u32 wayland_shm_format) {
     Gles2_Renderer_State *state = gles2_state;
 
     if (state == NULL || command_buffer == NULL || pixels == NULL || width <= 0 || height <= 0 || stride < width * 4) {
@@ -891,7 +905,7 @@ static bool gles2_render_scene_to_shm(const Scene_Command_Buffer *command_buffer
         return false;
     }
 
-    gles2_render_scene(command_buffer, width, height);
+    gles2_render_scene_scaled(command_buffer, logical_width, logical_height, width, height);
 
     s64 row_bytes      = (s64)width * 4;
     u8 *readback_bytes = memory_allocate_uninitialized(temporary_allocator, row_bytes * (s64)height);
@@ -932,7 +946,11 @@ static bool gles2_render_scene_to_shm(const Scene_Command_Buffer *command_buffer
     return true;
 }
 
-static bool gles2_render_scene_to_dmabuf(const Scene_Command_Buffer *command_buffer, const Wayland_Dmabuf_Buffer *buffer) {
+static bool gles2_render_scene_to_shm(const Scene_Command_Buffer *command_buffer, void *pixels, int width, int height, int stride, u32 wayland_shm_format) {
+    return gles2_render_scene_to_shm_scaled(command_buffer, width, height, pixels, width, height, stride, wayland_shm_format);
+}
+
+static bool gles2_render_scene_to_dmabuf_scaled(const Scene_Command_Buffer *command_buffer, int logical_width, int logical_height, const Wayland_Dmabuf_Buffer *buffer) {
     Gles2_Renderer_State *state = gles2_state;
 
     if (state == NULL || command_buffer == NULL || buffer == NULL) return false;
@@ -971,7 +989,7 @@ static bool gles2_render_scene_to_dmabuf(const Scene_Command_Buffer *command_buf
         return false;
     }
 
-    gles2_render_scene(command_buffer, buffer->width, buffer->height);
+    gles2_render_scene_scaled(command_buffer, logical_width, logical_height, buffer->width, buffer->height);
 
     static const EGLint plane_fd_attributes[MAXIMUM_DMABUF_PLANES] = {
         EGL_DMA_BUF_PLANE0_FD_EXT,
@@ -1129,6 +1147,10 @@ static bool gles2_render_scene_to_dmabuf(const Scene_Command_Buffer *command_buf
     return true;
 }
 
+static bool gles2_render_scene_to_dmabuf(const Scene_Command_Buffer *command_buffer, const Wayland_Dmabuf_Buffer *buffer) {
+    return gles2_render_scene_to_dmabuf_scaled(command_buffer, buffer->width, buffer->height, buffer);
+}
+
 static bool gles2_wait_sync_file(int sync_file_descriptor) {
 #ifdef EGL_SYNC_NATIVE_FENCE_ANDROID
     Gles2_Renderer_State *state = gles2_state;
@@ -1210,9 +1232,12 @@ static const Renderer gles2_renderer = {
     .destroy_texture          = gles2_destroy_texture,
     .query_dmabuf_formats     = gles2_query_dmabuf_formats,
     .get_drm_render_node_path = gles2_get_drm_render_node_path,
-    .render_scene             = gles2_render_scene,
-    .render_scene_to_shm      = gles2_render_scene_to_shm,
-    .render_scene_to_dmabuf   = gles2_render_scene_to_dmabuf,
+    .render_scene                   = gles2_render_scene,
+    .render_scene_scaled            = gles2_render_scene_scaled,
+    .render_scene_to_shm            = gles2_render_scene_to_shm,
+    .render_scene_to_shm_scaled     = gles2_render_scene_to_shm_scaled,
+    .render_scene_to_dmabuf         = gles2_render_scene_to_dmabuf,
+    .render_scene_to_dmabuf_scaled  = gles2_render_scene_to_dmabuf_scaled,
     .wait_sync_file           = gles2_wait_sync_file,
     .create_release_sync_file = gles2_create_release_sync_file,
 };

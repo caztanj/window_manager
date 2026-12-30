@@ -28,10 +28,10 @@ static void wayland_output_send_info(struct wl_resource *resource, Output *outpu
                             WL_OUTPUT_SUBPIXEL_UNKNOWN, "unknown", output->name, WL_OUTPUT_TRANSFORM_NORMAL);
 
     wl_output_send_mode(resource, WL_OUTPUT_MODE_CURRENT | WL_OUTPUT_MODE_PREFERRED,
-                        output->width, output->height, output->refresh_millihertz);
+                        output->physical_width, output->physical_height, output->refresh_millihertz);
 
     if (version >= WL_OUTPUT_SCALE_SINCE_VERSION) {
-        wl_output_send_scale(resource, MAX(1, (int)(output->scale + 0.5f)));
+        wl_output_send_scale(resource, backend_output_get_integer_scale(output));
     }
 
     if (version >= WL_OUTPUT_NAME_SINCE_VERSION) {
@@ -129,6 +129,7 @@ void wayland_output_notify_mode_changed(Output *output) {
         }
     }
 
+    wayland_fractional_scale_notify_output_scale_changed(output);
     wayland_session_lock_handle_output_resized(output);
     wayland_image_copy_capture_handle_output_resized(output);
 }

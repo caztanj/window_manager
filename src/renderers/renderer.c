@@ -6,8 +6,11 @@ typedef void (*Renderer_Destroy_Texture_Procedure)(Renderer_Texture *texture);
 typedef void (*Renderer_Query_Dmabuf_Formats_Procedure)(Array_Dmabuf_Format_Modifier *output_formats);
 typedef const char *(*Renderer_Get_Drm_Render_Node_Path_Procedure)(void);
 typedef void (*Renderer_Render_Scene_Procedure)(const Scene_Command_Buffer *command_buffer, int viewport_width, int viewport_height);
+typedef void (*Renderer_Render_Scene_Scaled_Procedure)(const Scene_Command_Buffer *command_buffer, int logical_width, int logical_height, int framebuffer_width, int framebuffer_height);
 typedef bool (*Renderer_Render_Scene_To_Shm_Procedure)(const Scene_Command_Buffer *command_buffer, void *pixels, int width, int height, int stride, u32 wayland_shm_format);
+typedef bool (*Renderer_Render_Scene_To_Shm_Scaled_Procedure)(const Scene_Command_Buffer *command_buffer, int logical_width, int logical_height, void *pixels, int width, int height, int stride, u32 wayland_shm_format);
 typedef bool (*Renderer_Render_Scene_To_Dmabuf_Procedure)(const Scene_Command_Buffer *command_buffer, const Wayland_Dmabuf_Buffer *buffer);
+typedef bool (*Renderer_Render_Scene_To_Dmabuf_Scaled_Procedure)(const Scene_Command_Buffer *command_buffer, int logical_width, int logical_height, const Wayland_Dmabuf_Buffer *buffer);
 typedef bool (*Renderer_Wait_Sync_File_Procedure)(int sync_file_descriptor);
 typedef int (*Renderer_Create_Release_Sync_File_Procedure)(void);
 
@@ -21,8 +24,11 @@ struct renderer {
     Renderer_Query_Dmabuf_Formats_Procedure query_dmabuf_formats;
     Renderer_Get_Drm_Render_Node_Path_Procedure get_drm_render_node_path;
     Renderer_Render_Scene_Procedure render_scene;
+    Renderer_Render_Scene_Scaled_Procedure render_scene_scaled;
     Renderer_Render_Scene_To_Shm_Procedure render_scene_to_shm;
+    Renderer_Render_Scene_To_Shm_Scaled_Procedure render_scene_to_shm_scaled;
     Renderer_Render_Scene_To_Dmabuf_Procedure render_scene_to_dmabuf;
+    Renderer_Render_Scene_To_Dmabuf_Scaled_Procedure render_scene_to_dmabuf_scaled;
     Renderer_Wait_Sync_File_Procedure wait_sync_file;
     Renderer_Create_Release_Sync_File_Procedure create_release_sync_file;
 };
@@ -99,16 +105,57 @@ void renderer_render_scene(const Scene_Command_Buffer *command_buffer, int viewp
     active_renderer->render_scene(command_buffer, viewport_width, viewport_height);
 }
 
+void renderer_render_scene_scaled(const Scene_Command_Buffer *command_buffer, int logical_width, int logical_height, int framebuffer_width, int framebuffer_height) {
+    if (active_renderer == NULL) return;
+
+    if (active_renderer->render_scene_scaled != NULL) {
+        active_renderer->render_scene_scaled(command_buffer, logical_width, logical_height, framebuffer_width, framebuffer_height);
+        return;
+    }
+
+    if (active_renderer->render_scene != NULL) {
+        active_renderer->render_scene(command_buffer, framebuffer_width, framebuffer_height);
+    }
+}
+
 bool renderer_render_scene_to_shm(const Scene_Command_Buffer *command_buffer, void *pixels, int width, int height, int stride, u32 wayland_shm_format) {
     if (active_renderer == NULL || active_renderer->render_scene_to_shm == NULL) return false;
 
     return active_renderer->render_scene_to_shm(command_buffer, pixels, width, height, stride, wayland_shm_format);
 }
 
+bool renderer_render_scene_to_shm_scaled(const Scene_Command_Buffer *command_buffer, int logical_width, int logical_height, void *pixels, int width, int height, int stride, u32 wayland_shm_format) {
+    if (active_renderer == NULL) return false;
+
+    if (active_renderer->render_scene_to_shm_scaled != NULL) {
+        return active_renderer->render_scene_to_shm_scaled(command_buffer, logical_width, logical_height, pixels, width, height, stride, wayland_shm_format);
+    }
+
+    if (active_renderer->render_scene_to_shm != NULL) {
+        return active_renderer->render_scene_to_shm(command_buffer, pixels, width, height, stride, wayland_shm_format);
+    }
+
+    return false;
+}
+
 bool renderer_render_scene_to_dmabuf(const Scene_Command_Buffer *command_buffer, const Wayland_Dmabuf_Buffer *buffer) {
     if (active_renderer == NULL || active_renderer->render_scene_to_dmabuf == NULL) return false;
 
     return active_renderer->render_scene_to_dmabuf(command_buffer, buffer);
+}
+
+bool renderer_render_scene_to_dmabuf_scaled(const Scene_Command_Buffer *command_buffer, int logical_width, int logical_height, const Wayland_Dmabuf_Buffer *buffer) {
+    if (active_renderer == NULL) return false;
+
+    if (active_renderer->render_scene_to_dmabuf_scaled != NULL) {
+        return active_renderer->render_scene_to_dmabuf_scaled(command_buffer, logical_width, logical_height, buffer);
+    }
+
+    if (active_renderer->render_scene_to_dmabuf != NULL) {
+        return active_renderer->render_scene_to_dmabuf(command_buffer, buffer);
+    }
+
+    return false;
 }
 
 bool renderer_wait_sync_file(int sync_file_descriptor) {

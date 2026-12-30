@@ -412,15 +412,19 @@ static void wayland_surface_release_current_buffer(Wayland_Surface *surface) {
 }
 
 void wayland_surface_send_preferred_buffer_properties(Wayland_Surface *surface, Output *output) {
+    if (surface == NULL || output == NULL) return;
+
+    wayland_fractional_scale_send_preferred_scale(surface, output);
+
 #ifdef WL_SURFACE_PREFERRED_BUFFER_SCALE_SINCE_VERSION
-    if (surface == NULL || surface->resource == NULL || output == NULL) return;
+    if (surface->resource == NULL) return;
 
     uint32_t version = wl_resource_get_version(surface->resource);
 
     if (version < WL_SURFACE_PREFERRED_BUFFER_SCALE_SINCE_VERSION) return;
 
-    int preferred_scale       = MAX(1, (int)(output->scale + 0.5f));
-    u32 preferred_transform   = WL_OUTPUT_TRANSFORM_NORMAL;
+    int preferred_scale     = backend_output_get_integer_scale(output);
+    u32 preferred_transform = WL_OUTPUT_TRANSFORM_NORMAL;
 
     if (surface->last_preferred_buffer_scale != preferred_scale) {
         surface->last_preferred_buffer_scale = preferred_scale;
@@ -431,9 +435,6 @@ void wayland_surface_send_preferred_buffer_properties(Wayland_Surface *surface, 
         surface->last_preferred_buffer_transform = preferred_transform;
         wl_surface_send_preferred_buffer_transform(surface->resource, preferred_transform);
     }
-#else
-    UNUSED(surface);
-    UNUSED(output);
 #endif
 }
 
@@ -944,6 +945,8 @@ static void wayland_surface_destroy_handler(struct wl_resource *resource) {
         surface->viewport->surface = NULL;
         surface->viewport          = NULL;
     }
+
+    wayland_fractional_scale_handle_surface_destroy(surface);
 
     if (surface->content_type != NULL) {
         surface->content_type->surface = NULL;

@@ -153,6 +153,9 @@ void wayland_session_lock_handle_output_removed(Output *output);
 void wayland_session_lock_notify_output_presented(Output *output);
 u32 wayland_content_type_resolve_for_output(Output *output);
 bool wayland_tearing_control_resolve_for_output(Output *output);
+void wayland_fractional_scale_send_preferred_scale(Wayland_Surface *surface, Output *output);
+void wayland_fractional_scale_handle_surface_destroy(Wayland_Surface *surface);
+void wayland_fractional_scale_notify_output_scale_changed(Output *output);
 void wayland_idle_notify_activity(void);
 void wayland_idle_notify_set_inhibited(bool inhibited);
 bool wayland_idle_notify_is_inhibited(void);
@@ -214,6 +217,7 @@ bool launcher_update_scroll_animation(float64 delta_seconds);
 #include "wayland/wayland_output.c"
 #include "wayland/wayland_presentation.c"
 #include "wayland/wayland_viewporter.c"
+#include "wayland/wayland_fractional_scale.c"
 #include "wayland/wayland_content_type.c"
 #include "wayland/wayland_tearing_control.c"
 #include "wayland/wayland_tablet.c"

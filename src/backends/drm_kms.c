@@ -1530,7 +1530,8 @@ static bool drm_setup_outputs(Drm_Backend_Data *data) {
         snprintf(name_buffer, sizeof(name_buffer), "DRM-%u", connector->connector_id);
 
         int refresh_millihertz = (int)chosen_mode.vrefresh * 1000;
-        output_data->output    = backend_register_output(name_buffer, chosen_mode.hdisplay, chosen_mode.vdisplay, refresh_millihertz, 1.0f, output_data);
+        float32 initial_scale  = (settings.output_scale > 0.0f) ? settings.output_scale : 1.0f;
+        output_data->output    = backend_register_output(name_buffer, chosen_mode.hdisplay, chosen_mode.vdisplay, refresh_millihertz, initial_scale, output_data);
 
         data->outputs[data->output_count++] = output_data;
         drmModeFreeConnector(connector);

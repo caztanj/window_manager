@@ -33,6 +33,7 @@ bool wayland_server_initialize(void) {
     wl_list_init(&wayland_state->drm_leases);
     wl_list_init(&wayland_state->drm_syncobj_timelines);
     wl_list_init(&wayland_state->session_locks);
+    wl_list_init(&wayland_state->fractional_scales);
     wl_list_init(&wayland_state->idle_notifications);
     wl_list_init(&wayland_state->foreign_toplevel_lists);
     wl_list_init(&wayland_state->foreign_toplevel_handles);
@@ -95,6 +96,11 @@ bool wayland_server_initialize(void) {
 
     if (!wayland_viewporter_initialize()) {
         fprintf(stderr, "Error: failed to initialize wp_viewporter\n");
+        return false;
+    }
+
+    if (!wayland_fractional_scale_initialize()) {
+        fprintf(stderr, "Error: failed to initialize wp_fractional_scale_manager_v1\n");
         return false;
     }
 
@@ -198,6 +204,7 @@ void wayland_server_shutdown(void) {
     wayland_tablet_shutdown();
     wayland_tearing_control_shutdown();
     wayland_content_type_shutdown();
+    wayland_fractional_scale_shutdown();
     wayland_viewporter_shutdown();
     wayland_presentation_shutdown();
     wayland_seat_shutdown();

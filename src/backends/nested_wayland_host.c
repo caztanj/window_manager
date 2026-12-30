@@ -35,6 +35,8 @@
 
 #include "xdg-shell-client-protocol.h"
 #include "tablet-v2-client-protocol.h"
+#include "viewporter-client-protocol.h"
+#include "fractional-scale-v1-client-protocol.h"
 
 #define NESTED_MAXIMUM_TABLET_PATHS 4
 #define NESTED_MAXIMUM_TABLET_PAD_GROUPS 16
@@ -93,7 +95,7 @@ typedef struct nested_tablet_pad_info {
 
 typedef struct nested_wayland_host_callbacks {
     void *user_data;
-    void (*on_resize)(void *user_data, int width, int height);
+    void (*on_resize)(void *user_data, int physical_width, int physical_height, float scale);
     void (*on_close)(void *user_data);
     void (*on_key)(void *user_data, uint32_t time_milliseconds, uint32_t evdev_keycode, bool pressed);
     void (*on_keyboard_leave)(void *user_data);
@@ -205,6 +207,10 @@ typedef struct nested_wayland_host {
     struct wl_pointer *pointer;
     struct zwp_tablet_manager_v2 *tablet_manager;
     struct zwp_tablet_seat_v2 *tablet_seat;
+    struct wp_viewporter *viewporter;
+    struct wp_fractional_scale_manager_v1 *fractional_scale_manager;
+    struct wp_viewport *viewport;
+    struct wp_fractional_scale_v1 *fractional_scale;
     struct wl_list host_tablets;
     struct wl_list host_tablet_tools;
     struct wl_list host_tablet_pads;
@@ -222,6 +228,11 @@ typedef struct nested_wayland_host {
 
     int width;
     int height;
+    int physical_width;
+    int physical_height;
+    float override_scale;
+    float host_scale;
+    float effective_scale;
     int pending_width;
     int pending_height;
     bool configured;
@@ -1280,8 +1291,70 @@ static void host_registry_global(void *data, struct wl_registry *registry, uint3
         uint32_t bind_version = (version < 2U) ? version : 2U;
         host->tablet_manager  = wl_registry_bind(registry, name, &zwp_tablet_manager_v2_interface, bind_version);
         host_ensure_tablet_seat(host);
+    } else if (strcmp(interface, wp_viewporter_interface.name) == 0 && host->viewporter == NULL) {
+        uint32_t bind_version = (version < 1U) ? version : 1U;
+        host->viewporter      = wl_registry_bind(registry, name, &wp_viewporter_interface, bind_version);
+    } else if (strcmp(interface, wp_fractional_scale_manager_v1_interface.name) == 0 && host->fractional_scale_manager == NULL) {
+        uint32_t bind_version          = (version < 1U) ? version : 1U;
+        host->fractional_scale_manager = wl_registry_bind(registry, name, &wp_fractional_scale_manager_v1_interface, bind_version);
     }
 }
+
+static void host_apply_output_geometry(Nested_Wayland_Host *host, bool notify_callback) {
+    if (host == NULL) return;
+
+    float scale = (host->override_scale > 0.0f) ? host->override_scale : host->host_scale;
+
+    if (scale <= 0.0f) {
+        scale = 1.0f;
+    }
+
+    int next_physical_width  = host->width;
+    int next_physical_height = host->height;
+
+    if (host->viewport != NULL) {
+        next_physical_width  = (int)((float)host->width * scale + 0.5f);
+        next_physical_height = (int)((float)host->height * scale + 0.5f);
+
+        if (next_physical_width < 1) next_physical_width = 1;
+        if (next_physical_height < 1) next_physical_height = 1;
+
+        wp_viewport_set_destination(host->viewport, host->width, host->height);
+    } else {
+        scale = 1.0f;
+    }
+
+    bool changed = (next_physical_width != host->physical_width ||
+                    next_physical_height != host->physical_height ||
+                    scale != host->effective_scale);
+
+    host->physical_width  = next_physical_width;
+    host->physical_height = next_physical_height;
+    host->effective_scale = scale;
+
+    if (host->egl_window != NULL) {
+        wl_egl_window_resize(host->egl_window, host->physical_width, host->physical_height, 0, 0);
+    }
+
+    if (notify_callback && changed && host->callbacks.on_resize != NULL) {
+        host->callbacks.on_resize(host->callbacks.user_data, host->physical_width, host->physical_height, host->effective_scale);
+    }
+}
+
+static void host_fractional_scale_preferred_scale(void *data, struct wp_fractional_scale_v1 *fractional_scale, uint32_t scale) {
+    (void)fractional_scale;
+
+    Nested_Wayland_Host *host = data;
+    host->host_scale          = (scale > 0U) ? ((float)scale / 120.0f) : 1.0f;
+
+    if (host->configured) {
+        host_apply_output_geometry(host, true);
+    }
+}
+
+static const struct wp_fractional_scale_v1_listener host_fractional_scale_listener = {
+    .preferred_scale = host_fractional_scale_preferred_scale,
+};
 
 static void host_registry_global_remove(void *data, struct wl_registry *registry, uint32_t name) {
     (void)data;
@@ -1305,13 +1378,7 @@ static void host_xdg_surface_configure(void *data, struct xdg_surface *xdg_surfa
         host->width  = host->pending_width;
         host->height = host->pending_height;
 
-        if (host->egl_window != NULL) {
-            wl_egl_window_resize(host->egl_window, host->width, host->height, 0, 0);
-        }
-
-        if (host->callbacks.on_resize != NULL) {
-            host->callbacks.on_resize(host->callbacks.user_data, host->width, host->height);
-        }
+        host_apply_output_geometry(host, true);
     }
 }
 
@@ -1444,7 +1511,7 @@ static bool host_initialize_egl(Nested_Wayland_Host *host) {
         return false;
     }
 
-    host->egl_window = wl_egl_window_create(host->surface, host->width, host->height);
+    host->egl_window = wl_egl_window_create(host->surface, host->physical_width, host->physical_height);
 
     if (host->egl_window == NULL) {
         fprintf(stderr, "Error: nested backend failed to create wl_egl_window\n");
@@ -1475,17 +1542,22 @@ static bool host_initialize_egl(Nested_Wayland_Host *host) {
 
 void nested_wayland_host_destroy(Nested_Wayland_Host *host);
 
-Nested_Wayland_Host *nested_wayland_host_create(const char *window_title, int width, int height, Nested_Wayland_Host_Callbacks callbacks) {
+Nested_Wayland_Host *nested_wayland_host_create(const char *window_title, int width, int height, float override_scale, Nested_Wayland_Host_Callbacks callbacks) {
     Nested_Wayland_Host *host = calloc(1, sizeof(Nested_Wayland_Host));
 
     if (host == NULL) return NULL;
 
-    host->width       = (width > 0) ? width : 1280;
-    host->height      = (height > 0) ? height : 720;
-    host->egl_display = EGL_NO_DISPLAY;
-    host->egl_context = EGL_NO_CONTEXT;
-    host->egl_surface = EGL_NO_SURFACE;
-    host->callbacks   = callbacks;
+    host->width           = (width > 0) ? width : 1280;
+    host->height          = (height > 0) ? height : 720;
+    host->physical_width  = host->width;
+    host->physical_height = host->height;
+    host->override_scale  = override_scale;
+    host->host_scale      = 1.0f;
+    host->effective_scale = 1.0f;
+    host->egl_display     = EGL_NO_DISPLAY;
+    host->egl_context     = EGL_NO_CONTEXT;
+    host->egl_surface     = EGL_NO_SURFACE;
+    host->callbacks       = callbacks;
     wl_list_init(&host->host_tablets);
     wl_list_init(&host->host_tablet_tools);
     wl_list_init(&host->host_tablet_pads);
@@ -1510,6 +1582,19 @@ Nested_Wayland_Host *nested_wayland_host_create(const char *window_title, int wi
     }
 
     host->surface = wl_compositor_create_surface(host->compositor);
+
+    if (host->viewporter != NULL) {
+        host->viewport = wp_viewporter_get_viewport(host->viewporter, host->surface);
+    }
+
+    if (host->fractional_scale_manager != NULL) {
+        host->fractional_scale = wp_fractional_scale_manager_v1_get_fractional_scale(host->fractional_scale_manager, host->surface);
+
+        if (host->fractional_scale != NULL) {
+            wp_fractional_scale_v1_add_listener(host->fractional_scale, &host_fractional_scale_listener, host);
+        }
+    }
+
     host->xdg_surface = xdg_wm_base_get_xdg_surface(host->xdg_wm_base, host->surface);
     xdg_surface_add_listener(host->xdg_surface, &host_xdg_surface_listener, host);
 
@@ -1526,6 +1611,8 @@ Nested_Wayland_Host *nested_wayland_host_create(const char *window_title, int wi
             return NULL;
         }
     }
+
+    host_apply_output_geometry(host, false);
 
     if (!host_initialize_egl(host)) {
         nested_wayland_host_destroy(host);
@@ -1553,6 +1640,8 @@ void nested_wayland_host_destroy(Nested_Wayland_Host *host) {
     }
 
     if (host->egl_window != NULL) wl_egl_window_destroy(host->egl_window);
+    if (host->fractional_scale != NULL) wp_fractional_scale_v1_destroy(host->fractional_scale);
+    if (host->viewport != NULL) wp_viewport_destroy(host->viewport);
     if (host->xdg_toplevel != NULL) xdg_toplevel_destroy(host->xdg_toplevel);
     if (host->xdg_surface != NULL) xdg_surface_destroy(host->xdg_surface);
     if (host->surface != NULL) wl_surface_destroy(host->surface);
@@ -1575,6 +1664,8 @@ void nested_wayland_host_destroy(Nested_Wayland_Host *host) {
         host_tablet_entry_destroy(tablet_entry);
     }
 
+    if (host->fractional_scale_manager != NULL) wp_fractional_scale_manager_v1_destroy(host->fractional_scale_manager);
+    if (host->viewporter != NULL) wp_viewporter_destroy(host->viewporter);
     if (host->tablet_seat != NULL) zwp_tablet_seat_v2_destroy(host->tablet_seat);
     if (host->tablet_manager != NULL) zwp_tablet_manager_v2_destroy(host->tablet_manager);
     if (host->keyboard != NULL) wl_keyboard_destroy(host->keyboard);
@@ -1606,6 +1697,18 @@ int nested_wayland_host_get_width(Nested_Wayland_Host *host) {
 
 int nested_wayland_host_get_height(Nested_Wayland_Host *host) {
     return (host != NULL) ? host->height : 0;
+}
+
+int nested_wayland_host_get_physical_width(Nested_Wayland_Host *host) {
+    return (host != NULL) ? host->physical_width : 0;
+}
+
+int nested_wayland_host_get_physical_height(Nested_Wayland_Host *host) {
+    return (host != NULL) ? host->physical_height : 0;
+}
+
+float nested_wayland_host_get_scale(Nested_Wayland_Host *host) {
+    return (host != NULL) ? host->effective_scale : 1.0f;
 }
 
 bool nested_wayland_host_dispatch(Nested_Wayland_Host *host) {
