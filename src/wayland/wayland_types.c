@@ -26,6 +26,7 @@
 #include "tearing-control-v1-server-protocol.h"
 #include "xwayland-shell-v1-server-protocol.h"
 #include "security-context-v1-server-protocol.h"
+#include "ext-transient-seat-v1-server-protocol.h"
 
 #define MAXIMUM_DMABUF_PLANES 4
 #define MAXIMUM_PENDING_XDG_CONFIGURES 64
@@ -42,6 +43,8 @@
 #define ACTIVATION_TOKEN_STRING_LENGTH 33
 #define MAXIMUM_DRM_LEASE_CONNECTORS 16
 #define MAXIMUM_PENDING_SESSION_LOCK_CONFIGURES 64
+#define MAXIMUM_TRANSIENT_SEATS 64
+#define TRANSIENT_SEAT_GLOBAL_DESTROY_DELAY_MILLISECONDS 5000
 
 typedef struct wayland_input_serial_entry {
     u32 serial;
@@ -508,24 +511,34 @@ struct wayland_xdg_popup {
     struct wl_list grab_link;
 };
 
+typedef struct wayland_transient_seat Wayland_Transient_Seat;
+
 typedef struct wayland_seat_client {
     struct wl_list link;
     struct wl_resource *resource;
+    Wayland_Transient_Seat *transient_seat;
+    bool is_transient_seat;
 } Wayland_Seat_Client;
 
 typedef struct wayland_keyboard_client {
     struct wl_list link;
     struct wl_resource *resource;
+    Wayland_Transient_Seat *transient_seat;
+    bool is_transient_seat;
 } Wayland_Keyboard_Client;
 
 typedef struct wayland_pointer_client {
     struct wl_list link;
     struct wl_resource *resource;
+    Wayland_Transient_Seat *transient_seat;
+    bool is_transient_seat;
 } Wayland_Pointer_Client;
 
 typedef struct wayland_touch_client {
     struct wl_list link;
     struct wl_resource *resource;
+    Wayland_Transient_Seat *transient_seat;
+    bool is_transient_seat;
 } Wayland_Touch_Client;
 
 typedef struct wayland_output_client {
@@ -955,6 +968,7 @@ typedef struct wayland_data_source {
 typedef struct wayland_data_device {
     struct wl_list link;
     struct wl_resource *resource;
+    bool is_transient_seat;
 } Wayland_Data_Device;
 
 typedef struct wayland_data_offer {
@@ -1010,6 +1024,21 @@ typedef struct wayland_security_context_client {
     bool has_instance_id;
 } Wayland_Security_Context_Client;
 
+struct wayland_transient_seat {
+    struct wl_list link;
+    struct wl_resource *resource;
+    struct wl_global *seat_global;
+    struct wl_event_source *destroy_timer_source;
+    struct wl_list seat_clients;
+    struct wl_list pointer_clients;
+    struct wl_list keyboard_clients;
+    struct wl_list touch_clients;
+    char name[64];
+    u32 capabilities;
+    u32 ever_had_capabilities;
+    bool removed;
+};
+
 struct wayland_state {
     struct wl_display *display;
     struct wl_event_loop *event_loop;
@@ -1040,6 +1069,7 @@ struct wayland_state {
     struct wl_global *image_copy_capture_manager_global;
     struct wl_global *xwayland_shell_global;
     struct wl_global *security_context_manager_global;
+    struct wl_global *transient_seat_manager_global;
     struct wl_global *seat_global;
     struct wl_global *data_device_manager_global;
 
@@ -1078,6 +1108,7 @@ struct wayland_state {
     struct wl_list xwayland_windows;
     struct wl_list security_context_listeners;
     struct wl_list security_context_clients;
+    struct wl_list transient_seats;
     struct wl_list output_clients;
     struct wl_list data_devices;
     struct wl_list data_sources;
@@ -1085,6 +1116,8 @@ struct wayland_state {
 
     u64 activation_token_counter;
     u64 foreign_toplevel_identifier_counter;
+    u64 transient_seat_counter;
+    int active_transient_seat_count;
 
     u32 seat_capabilities;
     u32 pressed_keys[MAXIMUM_PRESSED_KEYS];

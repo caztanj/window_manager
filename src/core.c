@@ -184,6 +184,11 @@ const Wayland_Security_Context_Client *wayland_security_context_lookup_client(co
 bool wayland_security_context_client_is_sandboxed(const struct wl_client *client);
 bool wayland_security_context_initialize(void);
 void wayland_security_context_shutdown(void);
+uint32_t wayland_seat_supported_version(void);
+void wayland_seat_bind_for_transient_seat(struct wl_client *client, Wayland_Transient_Seat *transient_seat, uint32_t version, uint32_t identifier);
+void wayland_transient_seat_set_capabilities(Wayland_Transient_Seat *transient_seat, u32 capabilities);
+bool wayland_transient_seat_initialize(void);
+void wayland_transient_seat_shutdown(void);
 bool xwayland_initialize(void);
 void xwayland_shutdown(void);
 const char *xwayland_get_display_name(void);
@@ -240,6 +245,7 @@ bool launcher_update_scroll_animation(float64 delta_seconds);
 #include "wayland/wayland_image_capture_source.c"
 #include "wayland/wayland_image_copy_capture.c"
 #include "wayland/wayland_security_context.c"
+#include "wayland/wayland_transient_seat.c"
 #include "wayland/wayland_xwayland_shell.c"
 #include "wayland/wayland_xwayland.c"
 #include "wayland/wayland_server.c"

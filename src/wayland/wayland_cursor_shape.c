@@ -827,6 +827,10 @@ static void wayland_cursor_shape_device_set_shape_request(struct wl_client *clie
     if (device->inert) return;
 
     if (device->kind == WAYLAND_CURSOR_SHAPE_DEVICE_KIND_POINTER) {
+        Wayland_Pointer_Client *pointer = (device->target_resource != NULL) ? wl_resource_get_user_data(device->target_resource) : NULL;
+
+        if (pointer != NULL && pointer->is_transient_seat) return;
+
         if (!wayland_seat_pointer_serial_is_valid_for_client(client, serial)) return;
 
         if (lock_screen_is_locked() || (wayland_session_lock_is_locked() && !wayland_session_lock_is_lock_client(client))) {

@@ -60,7 +60,7 @@ static bool wayland_seat_initialize_xkb(void) {
     return true;
 }
 
-static uint32_t wayland_seat_supported_version(void) {
+uint32_t wayland_seat_supported_version(void) {
 #ifdef WL_POINTER_AXIS_RELATIVE_DIRECTION_SINCE_VERSION
     return 9U;
 #elif defined(WL_POINTER_AXIS_VALUE120_SINCE_VERSION)
@@ -100,6 +100,10 @@ bool wayland_seat_validate_input_serial(struct wl_client *client, struct wl_reso
     if (client == NULL || seat_resource == NULL) return false;
 
     if (wl_resource_get_client(seat_resource) != client) return false;
+
+    Wayland_Seat_Client *seat_client = wl_resource_get_user_data(seat_resource);
+
+    if (seat_client == NULL || seat_client->is_transient_seat) return false;
 
     for (int i = 0; i < wayland_state->recent_input_serial_count; i++) {
         Wayland_Input_Serial_Entry entry = wayland_state->recent_input_serials[i];
@@ -236,6 +240,10 @@ bool wayland_seat_pointer_serial_is_valid_for_client(struct wl_client *client, u
 }
 
 static void wayland_pointer_set_cursor_request(struct wl_client *client, struct wl_resource *resource, uint32_t serial, struct wl_resource *surface_resource, int32_t hotspot_x, int32_t hotspot_y) {
+    Wayland_Pointer_Client *pointer = wl_resource_get_user_data(resource);
+
+    if (pointer != NULL && pointer->is_transient_seat) return;
+
     if (surface_resource != NULL) {
         Wayland_Surface *surface = wl_resource_get_user_data(surface_resource);
 
@@ -303,6 +311,16 @@ static void wayland_seat_release_request(struct wl_client *client, struct wl_res
 }
 
 static void wayland_seat_get_pointer_request(struct wl_client *client, struct wl_resource *resource, uint32_t pointer_id) {
+    Wayland_Seat_Client *seat_client = wl_resource_get_user_data(resource);
+
+    if (seat_client != NULL && seat_client->is_transient_seat) {
+        if (seat_client->transient_seat == NULL ||
+            (seat_client->transient_seat->ever_had_capabilities & WL_SEAT_CAPABILITY_POINTER) == 0) {
+            wl_resource_post_error(resource, WL_SEAT_ERROR_MISSING_CAPABILITY, "pointer capability not available");
+            return;
+        }
+    }
+
     uint32_t version                     = wl_resource_get_version(resource);
     struct wl_resource *pointer_resource = wl_resource_create(client, &wl_pointer_interface, version, pointer_id);
 
@@ -314,11 +332,28 @@ static void wayland_seat_get_pointer_request(struct wl_client *client, struct wl
     Wayland_Pointer_Client *pointer = memory_allocate(default_allocator, sizeof(Wayland_Pointer_Client));
     pointer->resource               = pointer_resource;
 
-    wl_list_insert(&wayland_state->pointer_clients, &pointer->link);
+    if (seat_client != NULL && seat_client->is_transient_seat) {
+        pointer->is_transient_seat = true;
+        pointer->transient_seat    = seat_client->transient_seat;
+        wl_list_insert(&seat_client->transient_seat->pointer_clients, &pointer->link);
+    } else {
+        wl_list_insert(&wayland_state->pointer_clients, &pointer->link);
+    }
+
     wl_resource_set_implementation(pointer_resource, &wayland_pointer_implementation, pointer, wayland_pointer_destroy_handler);
 }
 
 static void wayland_seat_get_keyboard_request(struct wl_client *client, struct wl_resource *resource, uint32_t keyboard_id) {
+    Wayland_Seat_Client *seat_client = wl_resource_get_user_data(resource);
+
+    if (seat_client != NULL && seat_client->is_transient_seat) {
+        if (seat_client->transient_seat == NULL ||
+            (seat_client->transient_seat->ever_had_capabilities & WL_SEAT_CAPABILITY_KEYBOARD) == 0) {
+            wl_resource_post_error(resource, WL_SEAT_ERROR_MISSING_CAPABILITY, "keyboard capability not available");
+            return;
+        }
+    }
+
     uint32_t version                      = wl_resource_get_version(resource);
     struct wl_resource *keyboard_resource = wl_resource_create(client, &wl_keyboard_interface, version, keyboard_id);
 
@@ -330,7 +365,14 @@ static void wayland_seat_get_keyboard_request(struct wl_client *client, struct w
     Wayland_Keyboard_Client *keyboard = memory_allocate(default_allocator, sizeof(Wayland_Keyboard_Client));
     keyboard->resource                = keyboard_resource;
 
-    wl_list_insert(&wayland_state->keyboard_clients, &keyboard->link);
+    if (seat_client != NULL && seat_client->is_transient_seat) {
+        keyboard->is_transient_seat = true;
+        keyboard->transient_seat    = seat_client->transient_seat;
+        wl_list_insert(&seat_client->transient_seat->keyboard_clients, &keyboard->link);
+    } else {
+        wl_list_insert(&wayland_state->keyboard_clients, &keyboard->link);
+    }
+
     wl_resource_set_implementation(keyboard_resource, &wayland_keyboard_implementation, keyboard, wayland_keyboard_destroy_handler);
 
     if (wayland_state->keymap_file_descriptor >= 0) {
@@ -339,6 +381,10 @@ static void wayland_seat_get_keyboard_request(struct wl_client *client, struct w
 
     if (version >= WL_KEYBOARD_REPEAT_INFO_SINCE_VERSION) {
         wl_keyboard_send_repeat_info(keyboard_resource, 25, 400);
+    }
+
+    if (seat_client != NULL && seat_client->is_transient_seat) {
+        return;
     }
 
     if (!lock_screen_is_locked() && !launcher_is_open() &&
@@ -353,7 +399,15 @@ static void wayland_seat_get_keyboard_request(struct wl_client *client, struct w
 }
 
 static void wayland_seat_get_touch_request(struct wl_client *client, struct wl_resource *resource, uint32_t touch_id) {
-    if ((wayland_state->seat_capabilities & WL_SEAT_CAPABILITY_TOUCH) == 0) {
+    Wayland_Seat_Client *seat_client = wl_resource_get_user_data(resource);
+
+    if (seat_client != NULL && seat_client->is_transient_seat) {
+        if (seat_client->transient_seat == NULL ||
+            (seat_client->transient_seat->ever_had_capabilities & WL_SEAT_CAPABILITY_TOUCH) == 0) {
+            wl_resource_post_error(resource, WL_SEAT_ERROR_MISSING_CAPABILITY, "touch capability not available");
+            return;
+        }
+    } else if ((wayland_state->seat_capabilities & WL_SEAT_CAPABILITY_TOUCH) == 0) {
         wl_resource_post_error(resource, WL_SEAT_ERROR_MISSING_CAPABILITY, "touch capability not available");
         return;
     }
@@ -369,7 +423,14 @@ static void wayland_seat_get_touch_request(struct wl_client *client, struct wl_r
     Wayland_Touch_Client *touch = memory_allocate(default_allocator, sizeof(Wayland_Touch_Client));
     touch->resource             = touch_resource;
 
-    wl_list_insert(&wayland_state->touch_clients, &touch->link);
+    if (seat_client != NULL && seat_client->is_transient_seat) {
+        touch->is_transient_seat = true;
+        touch->transient_seat    = seat_client->transient_seat;
+        wl_list_insert(&seat_client->transient_seat->touch_clients, &touch->link);
+    } else {
+        wl_list_insert(&wayland_state->touch_clients, &touch->link);
+    }
+
     wl_resource_set_implementation(touch_resource, &wayland_touch_implementation, touch, wayland_touch_destroy_handler);
 }
 
@@ -400,6 +461,34 @@ static void wayland_seat_bind(struct wl_client *client, void *data, uint32_t ver
 
     if (bound_version >= WL_SEAT_NAME_SINCE_VERSION) {
         wl_seat_send_name(resource, "seat0");
+    }
+}
+
+void wayland_seat_bind_for_transient_seat(struct wl_client *client, Wayland_Transient_Seat *transient_seat, uint32_t version, uint32_t identifier) {
+    uint32_t bound_version       = MIN(version, wayland_seat_supported_version());
+    struct wl_resource *resource = wl_resource_create(client, &wl_seat_interface, bound_version, identifier);
+
+    if (resource == NULL) {
+        wl_client_post_no_memory(client);
+        return;
+    }
+
+    Wayland_Seat_Client *seat_client = memory_allocate(default_allocator, sizeof(Wayland_Seat_Client));
+    seat_client->resource            = resource;
+    seat_client->is_transient_seat   = true;
+    seat_client->transient_seat      = (transient_seat != NULL && !transient_seat->removed) ? transient_seat : NULL;
+
+    if (seat_client->transient_seat != NULL) {
+        wl_list_insert(&seat_client->transient_seat->seat_clients, &seat_client->link);
+    } else {
+        wl_list_init(&seat_client->link);
+    }
+
+    wl_resource_set_implementation(resource, &wayland_seat_implementation, seat_client, wayland_seat_client_destroy_handler);
+    wl_seat_send_capabilities(resource, (seat_client->transient_seat != NULL) ? seat_client->transient_seat->capabilities : 0);
+
+    if (bound_version >= WL_SEAT_NAME_SINCE_VERSION) {
+        wl_seat_send_name(resource, (transient_seat != NULL) ? transient_seat->name : "");
     }
 }
 
@@ -834,6 +923,10 @@ void wayland_seat_cancel_drag_for_surface(Wayland_Surface *surface) {
 }
 
 static void wayland_data_device_start_drag_request(struct wl_client *client, struct wl_resource *resource, struct wl_resource *source_resource, struct wl_resource *origin_resource, struct wl_resource *icon_resource, uint32_t serial) {
+    Wayland_Data_Device *device = wl_resource_get_user_data(resource);
+
+    if (device != NULL && device->is_transient_seat) return;
+
     if (icon_resource != NULL) {
         Wayland_Surface *icon_surface = wl_resource_get_user_data(icon_resource);
 
@@ -892,7 +985,9 @@ static void wayland_data_device_start_drag_request(struct wl_client *client, str
 }
 
 static void wayland_data_device_set_selection_request(struct wl_client *client, struct wl_resource *resource, struct wl_resource *source_resource, uint32_t serial) {
-    UNUSED(resource);
+    Wayland_Data_Device *device = wl_resource_get_user_data(resource);
+
+    if (device != NULL && device->is_transient_seat) return;
 
     if (lock_screen_is_locked() || (wayland_session_lock_is_locked() && !wayland_session_lock_is_lock_client(client))) {
         return;
@@ -965,7 +1060,7 @@ static void wayland_data_device_manager_create_data_source_request(struct wl_cli
 }
 
 static void wayland_data_device_manager_get_data_device_request(struct wl_client *client, struct wl_resource *resource, uint32_t device_id, struct wl_resource *seat_resource) {
-    UNUSED(seat_resource);
+    Wayland_Seat_Client *seat_client = (seat_resource != NULL) ? wl_resource_get_user_data(seat_resource) : NULL;
 
     uint32_t version                    = wl_resource_get_version(resource);
     struct wl_resource *device_resource = wl_resource_create(client, &wl_data_device_interface, version, device_id);
@@ -978,7 +1073,13 @@ static void wayland_data_device_manager_get_data_device_request(struct wl_client
     Wayland_Data_Device *device = memory_allocate(default_allocator, sizeof(Wayland_Data_Device));
     device->resource            = device_resource;
 
-    wl_list_insert(&wayland_state->data_devices, &device->link);
+    if (seat_client != NULL && seat_client->is_transient_seat) {
+        device->is_transient_seat = true;
+        wl_list_init(&device->link);
+    } else {
+        wl_list_insert(&wayland_state->data_devices, &device->link);
+    }
+
     wl_resource_set_implementation(device_resource, &wayland_data_device_implementation, device, wayland_data_device_destroy_handler);
 }
 

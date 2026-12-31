@@ -892,7 +892,7 @@ static const struct zwp_tablet_seat_v2_interface wayland_tablet_seat_implementat
 };
 
 static void wayland_tablet_manager_get_tablet_seat_request(struct wl_client *client, struct wl_resource *resource, uint32_t tablet_seat_identifier, struct wl_resource *seat_resource) {
-    UNUSED(seat_resource);
+    Wayland_Seat_Client *transient_check = (seat_resource != NULL) ? wl_resource_get_user_data(seat_resource) : NULL;
 
     uint32_t version                     = wl_resource_get_version(resource);
     struct wl_resource *wl_resource_item = wl_resource_create(client, &zwp_tablet_seat_v2_interface, version, tablet_seat_identifier);
@@ -904,6 +904,12 @@ static void wayland_tablet_manager_get_tablet_seat_request(struct wl_client *cli
 
     Wayland_Tablet_Seat_Client *seat_client = memory_allocate(default_allocator, sizeof(Wayland_Tablet_Seat_Client));
     seat_client->resource                   = wl_resource_item;
+
+    if (transient_check != NULL && transient_check->is_transient_seat) {
+        wl_list_init(&seat_client->link);
+        wl_resource_set_implementation(wl_resource_item, &wayland_tablet_seat_implementation, seat_client, wayland_tablet_seat_destroy_handler);
+        return;
+    }
 
     wl_list_insert(&wayland_state->tablet_seats, &seat_client->link);
     wl_resource_set_implementation(wl_resource_item, &wayland_tablet_seat_implementation, seat_client, wayland_tablet_seat_destroy_handler);

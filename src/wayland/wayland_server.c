@@ -15,7 +15,8 @@ static bool wayland_server_global_filter(const struct wl_client *client, const s
             global == state->output_image_capture_source_manager_global ||
             global == state->foreign_toplevel_image_capture_source_manager_global ||
             global == state->image_copy_capture_manager_global ||
-            global == state->drm_lease_device_global) {
+            global == state->drm_lease_device_global ||
+            global == state->transient_seat_manager_global) {
             return false;
         }
     }
@@ -71,6 +72,7 @@ bool wayland_server_initialize(void) {
     wl_list_init(&wayland_state->xwayland_windows);
     wl_list_init(&wayland_state->security_context_listeners);
     wl_list_init(&wayland_state->security_context_clients);
+    wl_list_init(&wayland_state->transient_seats);
     wl_list_init(&wayland_state->output_clients);
     wl_list_init(&wayland_state->data_devices);
     wl_list_init(&wayland_state->data_sources);
@@ -193,6 +195,11 @@ bool wayland_server_initialize(void) {
         return false;
     }
 
+    if (!wayland_transient_seat_initialize()) {
+        fprintf(stderr, "Error: failed to initialize ext_transient_seat_manager_v1\n");
+        return false;
+    }
+
     if (!wayland_xwayland_shell_initialize()) {
         fprintf(stderr, "Error: failed to initialize xwayland_shell_v1\n");
         return false;
@@ -231,6 +238,7 @@ void wayland_server_shutdown(void) {
     wayland_dmabuf_shutdown();
     xwayland_shutdown();
     wayland_xwayland_shell_shutdown();
+    wayland_transient_seat_shutdown();
     wayland_security_context_shutdown();
     wayland_image_copy_capture_shutdown();
     wayland_image_capture_source_shutdown();
