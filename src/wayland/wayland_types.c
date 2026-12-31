@@ -28,6 +28,7 @@
 #include "security-context-v1-server-protocol.h"
 #include "ext-transient-seat-v1-server-protocol.h"
 #include "xdg-toplevel-drag-v1-server-protocol.h"
+#include "xdg-toplevel-icon-v1-server-protocol.h"
 
 #define MAXIMUM_DMABUF_PLANES 4
 #define MAXIMUM_PENDING_XDG_CONFIGURES 64
@@ -46,6 +47,8 @@
 #define MAXIMUM_PENDING_SESSION_LOCK_CONFIGURES 64
 #define MAXIMUM_TRANSIENT_SEATS 64
 #define TRANSIENT_SEAT_GLOBAL_DESTROY_DELAY_MILLISECONDS 5000
+#define MAXIMUM_TOPLEVEL_ICON_BUFFERS 16
+#define MAXIMUM_TOPLEVEL_ICON_PIXEL_DIMENSION 2048
 
 typedef struct wayland_input_serial_entry {
     u32 serial;
@@ -460,6 +463,46 @@ struct wayland_xdg_surface {
 };
 
 typedef struct wayland_xdg_toplevel_drag Wayland_Xdg_Toplevel_Drag;
+typedef struct wayland_xdg_toplevel_icon_data Wayland_Xdg_Toplevel_Icon_Data;
+
+typedef struct wayland_xdg_toplevel_icon_buffer {
+    int logical_size;
+    int pixel_size;
+    int scale;
+    u8 *rgba_pixels;
+} Wayland_Xdg_Toplevel_Icon_Buffer;
+
+struct wayland_xdg_toplevel_icon_data {
+    int reference_count;
+    char name[256];
+    bool has_name;
+    Wayland_Xdg_Toplevel_Icon_Buffer *buffers;
+    int buffer_count;
+};
+
+typedef struct wayland_xdg_toplevel_icon Wayland_Xdg_Toplevel_Icon;
+
+typedef struct wayland_xdg_toplevel_icon_pending_buffer {
+    struct wl_list link;
+    Wayland_Xdg_Toplevel_Icon *icon;
+    struct wl_resource *buffer_resource;
+    struct wl_listener buffer_destroy_listener;
+    int logical_size;
+    int pixel_size;
+    int scale;
+    u8 *rgba_pixels;
+} Wayland_Xdg_Toplevel_Icon_Pending_Buffer;
+
+struct wayland_xdg_toplevel_icon {
+    struct wl_list link;
+    struct wl_resource *resource;
+    char name[256];
+    bool has_name;
+    struct wl_list pending_buffers;
+    int pending_buffer_count;
+    bool immutable;
+    Wayland_Xdg_Toplevel_Icon_Data *frozen_data;
+};
 
 struct wayland_xdg_toplevel {
     struct wl_list link;
@@ -468,6 +511,9 @@ struct wayland_xdg_toplevel {
     Wayland_Xdg_Surface *xdg_surface;
     Managed_Window *window;
     Wayland_Xdg_Toplevel_Drag *active_drag;
+    Wayland_Xdg_Toplevel_Icon_Data *current_icon;
+    Wayland_Xdg_Toplevel_Icon_Data *pending_icon;
+    bool has_pending_icon;
 
     Wayland_Xdg_Toplevel *parent;
     struct wl_list children;
@@ -1090,6 +1136,7 @@ struct wayland_state {
     struct wl_global *security_context_manager_global;
     struct wl_global *transient_seat_manager_global;
     struct wl_global *xdg_toplevel_drag_manager_global;
+    struct wl_global *xdg_toplevel_icon_manager_global;
     struct wl_global *seat_global;
     struct wl_global *data_device_manager_global;
 
@@ -1130,6 +1177,7 @@ struct wayland_state {
     struct wl_list security_context_clients;
     struct wl_list transient_seats;
     struct wl_list toplevel_drags;
+    struct wl_list toplevel_icons;
     struct wl_list output_clients;
     struct wl_list data_devices;
     struct wl_list data_sources;

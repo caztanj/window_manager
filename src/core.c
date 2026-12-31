@@ -200,6 +200,13 @@ void wayland_toplevel_drag_handle_window_unmapped(Managed_Window *window);
 void wayland_toplevel_drag_handle_toplevel_destroyed(Wayland_Xdg_Toplevel *toplevel);
 bool wayland_toplevel_drag_initialize(void);
 void wayland_toplevel_drag_shutdown(void);
+void wayland_toplevel_icon_data_release(Wayland_Xdg_Toplevel_Icon_Data *icon_data);
+void wayland_toplevel_icon_commit_for_toplevel(Wayland_Xdg_Toplevel *toplevel);
+void wayland_toplevel_icon_clear_for_toplevel(Wayland_Xdg_Toplevel *toplevel);
+const Wayland_Xdg_Toplevel_Icon_Data *wayland_toplevel_icon_get_for_window(const Managed_Window *window);
+const Wayland_Xdg_Toplevel_Icon_Buffer *wayland_toplevel_icon_select_best_buffer(const Wayland_Xdg_Toplevel_Icon_Data *icon_data, int preferred_logical_size, int preferred_scale);
+bool wayland_toplevel_icon_initialize(void);
+void wayland_toplevel_icon_shutdown(void);
 bool xwayland_initialize(void);
 void xwayland_shutdown(void);
 const char *xwayland_get_display_name(void);
@@ -258,6 +265,7 @@ bool launcher_update_scroll_animation(float64 delta_seconds);
 #include "wayland/wayland_security_context.c"
 #include "wayland/wayland_transient_seat.c"
 #include "wayland/wayland_toplevel_drag.c"
+#include "wayland/wayland_toplevel_icon.c"
 #include "wayland/wayland_xwayland_shell.c"
 #include "wayland/wayland_xwayland.c"
 #include "wayland/wayland_server.c"

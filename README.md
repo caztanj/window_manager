@@ -125,6 +125,7 @@ Protocols advertised by the compositor:
 | `security-context-v1` | `wp_security_context_manager_v1` | 1 | `wp_security_context_v1` (`create_listener` with `listen_fd`/`close_fd` validation, `set_sandbox_engine`/`set_app_id`/`set_instance_id`/`commit`, `invalid_listen_fd`/`nested`/`already_used`/`already_set`/`invalid_metadata` errors, listener lifetime independent of launcher client, unified `wl_display_set_global_filter` hiding privileged globals from sandboxed clients) |
 | `ext-transient-seat-v1` | `ext_transient_seat_manager_v1` | 1 | `ext_transient_seat_v1` (dynamic independent `wl_seat` globals with unique `transient-seat-N` names, `ready`/`denied`, safe `wl_global_remove` + deferred destroy, per-seat isolation across `wl_seat`/`wl_data_device`/`zwp_tablet_seat_v2`/`wp_cursor_shape_device_v1`, hidden from sandboxed clients) |
 | `xdg-toplevel-drag-v1` | `xdg_toplevel_drag_manager_v1` | 1 | `xdg_toplevel_drag_v1` (attached mapped/unmapped `xdg_toplevel` moving with DnD cursor offset, floating transition & DnD hit-test exclusion, `drag_icon` suppression, `invalid_source`/`toplevel_attached`/`ongoing_drag` validation) |
+| `xdg-toplevel-icon-v1` | `xdg_toplevel_icon_manager_v1` | 1 | `xdg_toplevel_icon_v1` (preferred `icon_size` + `done`, double-buffered `set_icon`, immutable refcounted snapshots with copied RGBA8888 `wl_shm` pixel data, icon name & buffer selection, `invalid_buffer`/`immutable`/`no_buffer` validation) |
 
 ## Layout
 

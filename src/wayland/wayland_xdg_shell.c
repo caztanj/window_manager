@@ -315,9 +315,11 @@ static void wayland_xdg_toplevel_handle_unmap(Wayland_Xdg_Toplevel *toplevel) {
     }
 
     wayland_toplevel_drag_handle_toplevel_destroyed(toplevel);
+    wayland_toplevel_icon_clear_for_toplevel(toplevel);
     wayland_xdg_toplevel_reparent_children(toplevel, toplevel->parent);
     wayland_xdg_toplevel_set_parent_internal(toplevel, NULL);
 
+    wayland_toplevel_icon_clear_for_toplevel(toplevel);
     toplevel->title[0]                  = '\0';
     toplevel->application_id[0]         = '\0';
     toplevel->has_title                 = false;
@@ -924,6 +926,8 @@ void wayland_xdg_surface_handle_commit(Wayland_Xdg_Surface *xdg_surface) {
                 toplevel->window->maximum_height = toplevel->maximum_height;
             }
         }
+
+        wayland_toplevel_icon_commit_for_toplevel(toplevel);
     }
 
     wayland_xdg_surface_apply_clamped_window_geometry(xdg_surface);
@@ -1198,6 +1202,7 @@ static void wayland_xdg_toplevel_destroy_handler(struct wl_resource *resource) {
     }
 
     wayland_toplevel_drag_handle_toplevel_destroyed(toplevel);
+    wayland_toplevel_icon_clear_for_toplevel(toplevel);
     wayland_xdg_toplevel_reparent_children(toplevel, toplevel->parent);
     wayland_xdg_toplevel_set_parent_internal(toplevel, NULL);
 

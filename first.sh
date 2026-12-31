@@ -334,6 +334,9 @@ generate_protocol_file "private-code" "protocols/ext-transient-seat-v1.xml" "$pr
 generate_protocol_file "server-header" "protocols/xdg-toplevel-drag-v1.xml" "$protocol_directory/xdg-toplevel-drag-v1-server-protocol.h"
 generate_protocol_file "private-code" "protocols/xdg-toplevel-drag-v1.xml" "$protocol_directory/xdg-toplevel-drag-v1-protocol.c"
 
+generate_protocol_file "server-header" "protocols/xdg-toplevel-icon-v1.xml" "$protocol_directory/xdg-toplevel-icon-v1-server-protocol.h"
+generate_protocol_file "private-code" "protocols/xdg-toplevel-icon-v1.xml" "$protocol_directory/xdg-toplevel-icon-v1-protocol.c"
+
 compile_protocol_object "$protocol_directory/xdg-shell-protocol.c" "$protocol_directory/xdg-shell-protocol.o"
 compile_protocol_object "$protocol_directory/linux-dmabuf-v1-protocol.c" "$protocol_directory/linux-dmabuf-v1-protocol.o"
 compile_protocol_object "$protocol_directory/xdg-decoration-unstable-v1-protocol.c" "$protocol_directory/xdg-decoration-unstable-v1-protocol.o"
@@ -357,6 +360,7 @@ compile_protocol_object "$protocol_directory/cursor-shape-v1-protocol.c" "$proto
 compile_protocol_object "$protocol_directory/security-context-v1-protocol.c" "$protocol_directory/security-context-v1-protocol.o"
 compile_protocol_object "$protocol_directory/ext-transient-seat-v1-protocol.c" "$protocol_directory/ext-transient-seat-v1-protocol.o"
 compile_protocol_object "$protocol_directory/xdg-toplevel-drag-v1-protocol.c" "$protocol_directory/xdg-toplevel-drag-v1-protocol.o"
+compile_protocol_object "$protocol_directory/xdg-toplevel-icon-v1-protocol.c" "$protocol_directory/xdg-toplevel-icon-v1-protocol.o"
 
 if [ "$enable_nested" -eq 1 ]; then
     generate_protocol_file "client-header" "protocols/xdg-shell.xml" "$protocol_directory/xdg-shell-client-protocol.h"
@@ -446,6 +450,7 @@ printf "Building window_manager %s (%s, os=%s, nested=%d, drm=%d, udev=%d, freet
     "$protocol_directory/security-context-v1-protocol.o" \
     "$protocol_directory/ext-transient-seat-v1-protocol.o" \
     "$protocol_directory/xdg-toplevel-drag-v1-protocol.o" \
+    "$protocol_directory/xdg-toplevel-icon-v1-protocol.o" \
     -o "$output_directory/window_manager" \
     $optimization_flags "$version_define" $define_flags \
     -I"$protocol_directory" $include_flags $library_flags \
