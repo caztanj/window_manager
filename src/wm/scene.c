@@ -271,6 +271,11 @@ void scene_emit_cursor(Scene_Command_Buffer *buffer, float32 cursor_x, float32 c
             return;
         }
 
+        if (tablet_tool->has_cursor_shape) {
+            wayland_cursor_shape_emit_to_scene(buffer, tablet_tool->cursor_shape, cursor_x, cursor_y);
+            return;
+        }
+
         if (tablet_tool->cursor_hidden) {
             return;
         }
@@ -287,6 +292,11 @@ void scene_emit_cursor(Scene_Command_Buffer *buffer, float32 cursor_x, float32 c
                                   cursor_x - (float32)wayland_state->cursor_hotspot_x,
                                   cursor_y - (float32)wayland_state->cursor_hotspot_y,
                                   1.0f);
+        return;
+    }
+
+    if (wayland_state->has_cursor_shape) {
+        wayland_cursor_shape_emit_to_scene(buffer, wayland_state->cursor_shape, cursor_x, cursor_y);
         return;
     }
 
@@ -508,6 +518,11 @@ void scene_get_cursor_capture_info(int *output_width, int *output_height, int *o
         return;
     }
 
+    if (wayland_state->has_cursor_shape &&
+        wayland_cursor_shape_get_capture_info(wayland_state->cursor_shape, output_width, output_height, output_hotspot_x, output_hotspot_y)) {
+        return;
+    }
+
     if (output_width != NULL) *output_width = 16;
     if (output_height != NULL) *output_height = 16;
     if (output_hotspot_x != NULL) *output_hotspot_x = 1;
@@ -536,6 +551,11 @@ void scene_build_for_cursor(Scene_Command_Buffer *output_buffer, int *output_wid
 
     if (scene_surface_has_content(cursor_surface)) {
         scene_emit_single_surface(output_buffer, cursor_surface, 0.0f, 0.0f, 1.0f);
+        return;
+    }
+
+    if (wayland_state->has_cursor_shape) {
+        wayland_cursor_shape_emit_to_scene(output_buffer, wayland_state->cursor_shape, (float32)hotspot_x, (float32)hotspot_y);
         return;
     }
 

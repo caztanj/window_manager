@@ -224,6 +224,8 @@ static void wayland_tablet_tool_set_cursor_request(struct wl_client *client, str
         tool->cursor_hidden    = true;
         tool->cursor_hotspot_x = 0;
         tool->cursor_hotspot_y = 0;
+        tool->has_cursor_shape = false;
+        tool->cursor_shape     = 0;
         backend_schedule_all_outputs();
         return;
     }
@@ -240,8 +242,35 @@ static void wayland_tablet_tool_set_cursor_request(struct wl_client *client, str
     tool->cursor_hidden    = false;
     tool->cursor_hotspot_x = hotspot_x;
     tool->cursor_hotspot_y = hotspot_y;
+    tool->has_cursor_shape = false;
+    tool->cursor_shape     = 0;
 
     backend_schedule_all_outputs();
+}
+
+bool wayland_tablet_tool_apply_cursor_shape(struct wl_client *client, Wayland_Tablet_Tool *tool, u32 serial, u32 shape) {
+    if (client == NULL || tool == NULL || tool->removed) return false;
+
+    if (!wayland_tablet_serial_is_valid_for_client(client, tool, serial)) return false;
+
+    bool client_has_focus = (tool->in_proximity && tool->focus_surface != NULL && tool->focus_surface->resource != NULL &&
+                             wl_resource_get_client(tool->focus_surface->resource) == client);
+
+    if (!client_has_focus) return false;
+
+    if (lock_screen_is_locked() || (wayland_session_lock_is_locked() && !wayland_session_lock_is_lock_client(client))) {
+        return false;
+    }
+
+    tool->cursor_surface   = NULL;
+    tool->cursor_hidden    = false;
+    tool->cursor_hotspot_x = 0;
+    tool->cursor_hotspot_y = 0;
+    tool->has_cursor_shape = true;
+    tool->cursor_shape     = shape;
+
+    backend_schedule_all_outputs();
+    return true;
 }
 
 static void wayland_tablet_tool_resource_destroy_request(struct wl_client *client, struct wl_resource *resource) {
@@ -1191,6 +1220,8 @@ void wayland_tablet_tool_leave_focus(Wayland_Tablet_Tool *tool, u32 time_millise
     tool->cursor_hidden            = false;
     tool->cursor_hotspot_x         = 0;
     tool->cursor_hotspot_y         = 0;
+    tool->has_cursor_shape         = false;
+    tool->cursor_shape             = 0;
 }
 
 void wayland_tablet_tool_send_frame(Wayland_Tablet *tablet, Wayland_Tablet_Tool *tool, Wayland_Surface *target_surface, float64 surface_x, float64 surface_y, const Tablet_Tool_Frame_Event *frame_event) {

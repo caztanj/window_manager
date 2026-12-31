@@ -12,6 +12,7 @@
 #include "viewporter-server-protocol.h"
 #include "fractional-scale-v1-server-protocol.h"
 #include "tablet-v2-server-protocol.h"
+#include "cursor-shape-v1-server-protocol.h"
 #include "xdg-activation-v1-server-protocol.h"
 #include "drm-lease-v1-server-protocol.h"
 #include "linux-drm-syncobj-v1-server-protocol.h"
@@ -682,6 +683,8 @@ struct wayland_tablet_tool {
     Wayland_Surface *cursor_surface;
     int cursor_hotspot_x;
     int cursor_hotspot_y;
+    bool has_cursor_shape;
+    u32 cursor_shape;
     bool removed;
 };
 
@@ -739,6 +742,22 @@ typedef struct wayland_tablet_pad_resource {
     Wayland_Tablet_Seat_Client *seat_client;
     struct wl_list group_resources;
 } Wayland_Tablet_Pad_Resource;
+
+typedef enum {
+    WAYLAND_CURSOR_SHAPE_DEVICE_KIND_POINTER = 0,
+    WAYLAND_CURSOR_SHAPE_DEVICE_KIND_TABLET_TOOL,
+} Wayland_Cursor_Shape_Device_Kind;
+
+typedef struct wayland_cursor_shape_device {
+    struct wl_list link;
+    struct wl_resource *resource;
+    Wayland_Cursor_Shape_Device_Kind kind;
+    struct wl_resource *target_resource;
+    struct wl_listener target_destroy_listener;
+    bool has_target_destroy_listener;
+    Wayland_Tablet_Tool *tablet_tool;
+    bool inert;
+} Wayland_Cursor_Shape_Device;
 
 typedef struct wayland_tablet_pad_group_resource {
     struct wl_list link;
@@ -966,6 +985,7 @@ struct wayland_state {
     struct wl_global *viewporter_global;
     struct wl_global *fractional_scale_manager_global;
     struct wl_global *tablet_manager_global;
+    struct wl_global *cursor_shape_manager_global;
     struct wl_global *xdg_activation_global;
     struct wl_global *drm_lease_device_global;
     struct wl_global *drm_syncobj_manager_global;
@@ -996,6 +1016,7 @@ struct wayland_state {
     struct wl_list tablets;
     struct wl_list tablet_tools;
     struct wl_list tablet_pads;
+    struct wl_list cursor_shape_devices;
     struct wl_list activation_token_builders;
     struct wl_list activation_tokens;
     struct wl_list drm_lease_devices;
@@ -1044,6 +1065,9 @@ struct wayland_state {
     Wayland_Surface *cursor_surface;
     int cursor_hotspot_x;
     int cursor_hotspot_y;
+    bool has_cursor_shape;
+    u32 cursor_shape;
+    void *cursor_shape_cache;
 
     Wayland_Data_Source *selection_source;
 

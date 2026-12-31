@@ -214,6 +214,27 @@ static void wayland_pointer_release_request(struct wl_client *client, struct wl_
     wl_resource_destroy(resource);
 }
 
+bool wayland_seat_pointer_serial_is_valid_for_client(struct wl_client *client, u32 serial) {
+    if (client == NULL) return false;
+
+    if (wayland_state->last_pointer_enter_client == client && serial == wayland_state->last_pointer_enter_serial) {
+        return true;
+    }
+
+    if (wayland_state->pointer_focus != NULL && wayland_state->pointer_focus->resource != NULL &&
+        wl_resource_get_client(wayland_state->pointer_focus->resource) == client) {
+        for (int i = 0; i < wayland_state->recent_input_serial_count; i++) {
+            Wayland_Input_Serial_Entry entry = wayland_state->recent_input_serials[i];
+
+            if (entry.client == client && entry.serial == serial) {
+                return true;
+            }
+        }
+    }
+
+    return false;
+}
+
 static void wayland_pointer_set_cursor_request(struct wl_client *client, struct wl_resource *resource, uint32_t serial, struct wl_resource *surface_resource, int32_t hotspot_x, int32_t hotspot_y) {
     if (surface_resource != NULL) {
         Wayland_Surface *surface = wl_resource_get_user_data(surface_resource);
@@ -224,21 +245,7 @@ static void wayland_pointer_set_cursor_request(struct wl_client *client, struct 
         }
     }
 
-    bool valid_serial = (wayland_state->last_pointer_enter_client == client && serial == wayland_state->last_pointer_enter_serial);
-
-    if (!valid_serial && wayland_state->pointer_focus != NULL && wayland_state->pointer_focus->resource != NULL &&
-        wl_resource_get_client(wayland_state->pointer_focus->resource) == client) {
-        for (int i = 0; i < wayland_state->recent_input_serial_count; i++) {
-            Wayland_Input_Serial_Entry entry = wayland_state->recent_input_serials[i];
-
-            if (entry.client == client && entry.serial == serial) {
-                valid_serial = true;
-                break;
-            }
-        }
-    }
-
-    if (!valid_serial) return;
+    if (!wayland_seat_pointer_serial_is_valid_for_client(client, serial)) return;
 
     if (lock_screen_is_locked() || (wayland_session_lock_is_locked() && !wayland_session_lock_is_lock_client(client))) {
         return;
@@ -248,6 +255,8 @@ static void wayland_pointer_set_cursor_request(struct wl_client *client, struct 
         wayland_state->cursor_surface   = NULL;
         wayland_state->cursor_hotspot_x = 0;
         wayland_state->cursor_hotspot_y = 0;
+        wayland_state->has_cursor_shape = false;
+        wayland_state->cursor_shape     = 0;
         wayland_image_copy_capture_handle_cursor_changed();
         backend_schedule_all_outputs();
         return;
@@ -258,6 +267,8 @@ static void wayland_pointer_set_cursor_request(struct wl_client *client, struct 
     wayland_state->cursor_surface   = surface;
     wayland_state->cursor_hotspot_x = hotspot_x;
     wayland_state->cursor_hotspot_y = hotspot_y;
+    wayland_state->has_cursor_shape = false;
+    wayland_state->cursor_shape     = 0;
 
     wayland_image_copy_capture_handle_cursor_changed();
     backend_schedule_all_outputs();
@@ -1044,8 +1055,10 @@ void wayland_seat_update_pointer_focus(Wayland_Surface *surface, float64 surface
 
     if (previous == surface) return;
 
+    struct wl_client *previous_client = (previous != NULL && previous->resource != NULL) ? wl_resource_get_client(previous->resource) : NULL;
+    struct wl_client *target_client   = (surface != NULL && surface->resource != NULL) ? wl_resource_get_client(surface->resource) : NULL;
+
     if (previous != NULL && previous->resource != NULL) {
-        struct wl_client *previous_client = wl_resource_get_client(previous->resource);
         Wayland_Pointer_Client *pointer   = NULL;
 
         wl_list_for_each(pointer, &wayland_state->pointer_clients, link) {
@@ -1059,10 +1072,19 @@ void wayland_seat_update_pointer_focus(Wayland_Surface *surface, float64 surface
         }
     }
 
+    if (target_client != previous_client &&
+        (wayland_state->cursor_surface != NULL || wayland_state->has_cursor_shape)) {
+        wayland_state->cursor_surface   = NULL;
+        wayland_state->cursor_hotspot_x = 0;
+        wayland_state->cursor_hotspot_y = 0;
+        wayland_state->has_cursor_shape = false;
+        wayland_state->cursor_shape     = 0;
+        wayland_image_copy_capture_handle_cursor_changed();
+    }
+
     wayland_state->pointer_focus = surface;
 
     if (surface != NULL && surface->resource != NULL) {
-        struct wl_client *target_client = wl_resource_get_client(surface->resource);
         Wayland_Pointer_Client *pointer = NULL;
         u32 enter_serial                = wayland_next_serial();
 

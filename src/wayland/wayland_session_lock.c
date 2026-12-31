@@ -187,6 +187,8 @@ static void wayland_session_lock_restore_normal_session(void) {
     wayland_state->session_lock_abandoned = false;
     wayland_state->active_session_lock    = NULL;
     wayland_state->cursor_surface         = NULL;
+    wayland_state->has_cursor_shape       = false;
+    wayland_state->cursor_shape           = 0;
 
     wayland_seat_update_pointer_focus(NULL, 0.0, 0.0);
     wayland_tablet_clear_all_tool_focus();
@@ -455,6 +457,8 @@ static void wayland_session_lock_destroy_handler(struct wl_resource *resource) {
             wayland_state->session_lock_abandoned = true;
             wayland_state->active_session_lock    = NULL;
             wayland_state->cursor_surface         = NULL;
+            wayland_state->has_cursor_shape       = false;
+            wayland_state->cursor_shape           = 0;
 
             wayland_seat_set_keyboard_focus(NULL);
             wayland_seat_update_pointer_focus(NULL, 0.0, 0.0);
@@ -618,6 +622,8 @@ static void wayland_session_lock_manager_lock_request(struct wl_client *client, 
     wayland_state->session_locked          = true;
     wayland_state->session_lock_abandoned  = false;
     wayland_state->cursor_surface          = NULL;
+    wayland_state->has_cursor_shape        = false;
+    wayland_state->cursor_shape            = 0;
 
     wayland_seat_set_keyboard_focus(NULL);
     wayland_seat_update_pointer_focus(NULL, 0.0, 0.0);

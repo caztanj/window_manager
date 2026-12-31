@@ -25,6 +25,7 @@ bool wayland_server_initialize(void) {
     wl_list_init(&wayland_state->tablets);
     wl_list_init(&wayland_state->tablet_tools);
     wl_list_init(&wayland_state->tablet_pads);
+    wl_list_init(&wayland_state->cursor_shape_devices);
     wl_list_init(&wayland_state->activation_token_builders);
     wl_list_init(&wayland_state->activation_tokens);
     wl_list_init(&wayland_state->drm_lease_devices);
@@ -119,6 +120,11 @@ bool wayland_server_initialize(void) {
         return false;
     }
 
+    if (!wayland_cursor_shape_initialize()) {
+        fprintf(stderr, "Error: failed to initialize wp_cursor_shape_manager_v1\n");
+        return false;
+    }
+
     if (!wayland_activation_initialize()) {
         fprintf(stderr, "Error: failed to initialize xdg_activation_v1\n");
         return false;
@@ -201,6 +207,7 @@ void wayland_server_shutdown(void) {
     wayland_drm_lease_shutdown();
     wayland_session_lock_shutdown();
     wayland_activation_shutdown();
+    wayland_cursor_shape_shutdown();
     wayland_tablet_shutdown();
     wayland_tearing_control_shutdown();
     wayland_content_type_shutdown();

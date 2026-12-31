@@ -172,6 +172,10 @@ void wayland_image_copy_capture_handle_window_closed(Managed_Window *window);
 void wayland_image_copy_capture_handle_surface_committed(Wayland_Surface *surface);
 void wayland_image_copy_capture_handle_cursor_changed(void);
 void wayland_image_copy_capture_mark_all_dirty(void);
+void wayland_cursor_shape_emit_to_scene(Scene_Command_Buffer *output_buffer, u32 shape, float32 cursor_x, float32 cursor_y);
+bool wayland_cursor_shape_get_capture_info(u32 shape, int *output_width, int *output_height, int *output_hotspot_x, int *output_hotspot_y);
+bool wayland_seat_pointer_serial_is_valid_for_client(struct wl_client *client, u32 serial);
+bool wayland_tablet_tool_apply_cursor_shape(struct wl_client *client, Wayland_Tablet_Tool *tool, u32 serial, u32 shape);
 bool wayland_xwayland_surface_handle_commit(Wayland_Surface *surface, Wayland_Surface_State *state);
 void wayland_xwayland_surface_handle_surface_destroy(Wayland_Surface *surface);
 void wayland_xwayland_shell_set_allowed_client(struct wl_client *client);
@@ -221,6 +225,7 @@ bool launcher_update_scroll_animation(float64 delta_seconds);
 #include "wayland/wayland_content_type.c"
 #include "wayland/wayland_tearing_control.c"
 #include "wayland/wayland_tablet.c"
+#include "wayland/wayland_cursor_shape.c"
 #include "wayland/wayland_activation.c"
 #include "wayland/wayland_drm_lease.c"
 #include "wayland/wayland_drm_syncobj.c"
