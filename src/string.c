@@ -351,3 +351,138 @@ Array_String split_with_allocator(String string, u8 separator, Allocator allocat
 Array_String split(String string, u8 separator) {
     return split_with_allocator(string, separator, default_allocator);
 }
+
+size_t utf8_valid_sequence_length(const u8 *bytes, size_t length, size_t offset) {
+    if (bytes == NULL || offset >= length) return 0;
+
+    u8 first_byte = bytes[offset];
+
+    if (first_byte < 0x80) return 1;
+
+    if ((first_byte & 0xE0) == 0xC0) {
+        if (first_byte < 0xC2 || offset + 1 >= length || (bytes[offset + 1] & 0xC0) != 0x80) {
+            return 0;
+        }
+
+        return 2;
+    }
+
+    if ((first_byte & 0xF0) == 0xE0) {
+        if (offset + 2 >= length) return 0;
+
+        u8 second_byte = bytes[offset + 1];
+        u8 third_byte  = bytes[offset + 2];
+
+        if ((second_byte & 0xC0) != 0x80 || (third_byte & 0xC0) != 0x80 ||
+            (first_byte == 0xE0 && second_byte < 0xA0) ||
+            (first_byte == 0xED && second_byte >= 0xA0)) {
+            return 0;
+        }
+
+        return 3;
+    }
+
+    if ((first_byte & 0xF8) == 0xF0) {
+        if (first_byte > 0xF4 || offset + 3 >= length) return 0;
+
+        u8 second_byte = bytes[offset + 1];
+        u8 third_byte  = bytes[offset + 2];
+        u8 fourth_byte = bytes[offset + 3];
+
+        if ((second_byte & 0xC0) != 0x80 || (third_byte & 0xC0) != 0x80 || (fourth_byte & 0xC0) != 0x80 ||
+            (first_byte == 0xF0 && second_byte < 0x90) ||
+            (first_byte == 0xF4 && second_byte >= 0x90)) {
+            return 0;
+        }
+
+        return 4;
+    }
+
+    return 0;
+}
+
+bool utf8_bytes_are_valid(const char *source, size_t source_length) {
+    if (source == NULL) return true;
+
+    size_t offset = 0;
+
+    while (offset < source_length && source[offset] != '\0') {
+        size_t sequence_length = utf8_valid_sequence_length((const u8 *)source, source_length, offset);
+
+        if (sequence_length == 0) return false;
+
+        offset += sequence_length;
+    }
+
+    return true;
+}
+
+void cstring_copy_sanitized_utf8(char *destination, size_t destination_capacity, const char *source, size_t source_length) {
+    if (destination == NULL || destination_capacity == 0) return;
+
+    if (source == NULL) {
+        destination[0] = '\0';
+        return;
+    }
+
+    size_t input_offset  = 0;
+    size_t output_length = 0;
+
+    while (input_offset < source_length && source[input_offset] != '\0') {
+        size_t sequence_length = utf8_valid_sequence_length((const u8 *)source, source_length, input_offset);
+
+        if (sequence_length > 0) {
+            if (output_length + sequence_length >= destination_capacity) break;
+
+            memcpy(destination + output_length, source + input_offset, sequence_length);
+            output_length += sequence_length;
+            input_offset  += sequence_length;
+        } else {
+            if (output_length + 3 >= destination_capacity) break;
+
+            destination[output_length]     = (char)0xEF;
+            destination[output_length + 1] = (char)0xBF;
+            destination[output_length + 2] = (char)0xBD;
+            output_length += 3;
+            input_offset  += 1;
+        }
+    }
+
+    destination[output_length] = '\0';
+}
+
+void cstring_copy_utf8_or_latin1(char *destination, size_t destination_capacity, const char *source, size_t source_length) {
+    if (destination == NULL || destination_capacity == 0) return;
+
+    if (source == NULL) {
+        destination[0] = '\0';
+        return;
+    }
+
+    if (utf8_bytes_are_valid(source, source_length)) {
+        cstring_copy_sanitized_utf8(destination, destination_capacity, source, source_length);
+        return;
+    }
+
+    size_t input_offset  = 0;
+    size_t output_length = 0;
+
+    while (input_offset < source_length && source[input_offset] != '\0') {
+        u8 byte = (u8)source[input_offset];
+
+        if (byte < 0x80) {
+            if (output_length + 1 >= destination_capacity) break;
+
+            destination[output_length++] = (char)byte;
+        } else {
+            if (output_length + 2 >= destination_capacity) break;
+
+            destination[output_length++] = (char)(0xC0 | (byte >> 6));
+            destination[output_length++] = (char)(0x80 | (byte & 0x3F));
+        }
+
+        input_offset += 1;
+    }
+
+    destination[output_length] = '\0';
+}

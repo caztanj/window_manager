@@ -163,34 +163,36 @@ void wayland_foreign_toplevel_notify_mapped(Managed_Window *window) {
 }
 
 void wayland_foreign_toplevel_notify_title_changed(Managed_Window *window) {
-    const char *title = window_get_title(window);
-
-    if (wayland_state == NULL || !wayland_state->initialized || window == NULL || title == NULL) {
+    if (wayland_state == NULL || !wayland_state->initialized || window == NULL) {
         return;
     }
+
+    const char *title      = window_get_title(window);
+    const char *wire_title = (title != NULL) ? title : "";
 
     Wayland_Foreign_Toplevel_Handle *handle = NULL;
 
     wl_list_for_each(handle, &wayland_state->foreign_toplevel_handles, link) {
         if (!handle->closed && handle->window == window && handle->resource != NULL) {
-            ext_foreign_toplevel_handle_v1_send_title(handle->resource, title);
+            ext_foreign_toplevel_handle_v1_send_title(handle->resource, wire_title);
             ext_foreign_toplevel_handle_v1_send_done(handle->resource);
         }
     }
 }
 
 void wayland_foreign_toplevel_notify_application_id_changed(Managed_Window *window) {
-    const char *application_id = window_get_application_id(window);
-
-    if (wayland_state == NULL || !wayland_state->initialized || window == NULL || application_id == NULL) {
+    if (wayland_state == NULL || !wayland_state->initialized || window == NULL) {
         return;
     }
+
+    const char *application_id      = window_get_application_id(window);
+    const char *wire_application_id = (application_id != NULL) ? application_id : "";
 
     Wayland_Foreign_Toplevel_Handle *handle = NULL;
 
     wl_list_for_each(handle, &wayland_state->foreign_toplevel_handles, link) {
         if (!handle->closed && handle->window == window && handle->resource != NULL) {
-            ext_foreign_toplevel_handle_v1_send_app_id(handle->resource, application_id);
+            ext_foreign_toplevel_handle_v1_send_app_id(handle->resource, wire_application_id);
             ext_foreign_toplevel_handle_v1_send_done(handle->resource);
         }
     }

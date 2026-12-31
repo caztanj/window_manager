@@ -501,71 +501,123 @@ static void xwayland_try_associate_window(Xwayland_Window *window) {
     }
 }
 
-static void xwayland_read_string_property(Xwayland_Runtime_State *runtime, u32 window_id, xcb_atom_t property, char *output, size_t output_capacity, bool *output_has_value) {
-    if (output == NULL || output_capacity == 0) return;
+static bool xwayland_read_string_property(Xwayland_Runtime_State *runtime, u32 window_id, xcb_atom_t property, char *output, size_t output_capacity, bool *output_exists) {
+    if (output_exists != NULL) *output_exists = false;
+
+    if (output == NULL || output_capacity == 0) return false;
 
     xcb_get_property_cookie_t cookie = xcb_get_property(runtime->connection, 0, window_id, property, XCB_GET_PROPERTY_TYPE_ANY, 0, 128);
     xcb_get_property_reply_t *reply  = xcb_get_property_reply(runtime->connection, cookie, NULL);
 
-    if (reply == NULL) return;
+    if (reply == NULL) return false;
 
-    int value_length = xcb_get_property_value_length(reply);
+    if (reply->type != XCB_ATOM_NONE && reply->format == 8) {
+        if (output_exists != NULL) *output_exists = true;
 
-    if (value_length > 0) {
-        const char *value = (const char *)xcb_get_property_value(reply);
-        size_t copy_length = MIN((size_t)value_length, output_capacity - 1);
-        memcpy(output, value, copy_length);
-        output[copy_length] = '\0';
+        int value_length = xcb_get_property_value_length(reply);
 
-        if (output_has_value != NULL) *output_has_value = true;
+        if (value_length > 0) {
+            const char *value = (const char *)xcb_get_property_value(reply);
+
+            if (reply->type == runtime->atoms.utf8_string) {
+                cstring_copy_sanitized_utf8(output, output_capacity, value, (size_t)value_length);
+            } else {
+                cstring_copy_utf8_or_latin1(output, output_capacity, value, (size_t)value_length);
+            }
+        } else {
+            output[0] = '\0';
+        }
     }
 
     free(reply);
+    return true;
 }
 
-static void xwayland_read_wm_class_property(Xwayland_Runtime_State *runtime, Xwayland_Window *window) {
-    xcb_get_property_cookie_t cookie = xcb_get_property(runtime->connection, 0, window->window_id, runtime->atoms.wm_class, XCB_ATOM_STRING, 0, 128);
+static bool xwayland_read_wm_class_property(Xwayland_Runtime_State *runtime, Xwayland_Window *window) {
+    xcb_get_property_cookie_t cookie = xcb_get_property(runtime->connection, 0, window->window_id, runtime->atoms.wm_class, XCB_GET_PROPERTY_TYPE_ANY, 0, 128);
     xcb_get_property_reply_t *reply  = xcb_get_property_reply(runtime->connection, cookie, NULL);
 
-    if (reply == NULL) return;
+    if (reply == NULL) return false;
 
-    int value_length = xcb_get_property_value_length(reply);
+    bool previous_has_application_id = window->has_application_id;
+    char previous_application_id[sizeof(window->application_id)];
+    memcpy(previous_application_id, window->application_id, sizeof(previous_application_id));
 
-    if (value_length > 0) {
-        const char *value = (const char *)xcb_get_property_value(reply);
-        const char *first_end = memchr(value, '\0', (size_t)value_length);
-        const char *class_string = value;
-        size_t class_length      = (size_t)value_length;
+    char new_application_id[sizeof(window->application_id)] = { 0 };
+    bool new_has_application_id                             = false;
 
-        if (first_end != NULL && (first_end + 1) < (value + value_length)) {
-            class_string = first_end + 1;
-            class_length = (size_t)((value + value_length) - class_string);
+    if (reply->type != XCB_ATOM_NONE && reply->format == 8) {
+        int value_length = xcb_get_property_value_length(reply);
+
+        if (value_length > 0) {
+            const char *value      = (const char *)xcb_get_property_value(reply);
+            const char *first_null = memchr(value, '\0', (size_t)value_length);
+            const char *class_string = value;
+            size_t class_length      = (first_null != NULL) ? (size_t)(first_null - value) : (size_t)value_length;
+
+            if (first_null != NULL && (first_null + 1) < (value + value_length) && first_null[1] != '\0') {
+                class_string              = first_null + 1;
+                size_t remaining_length   = (size_t)((value + value_length) - class_string);
+                const char *second_null   = memchr(class_string, '\0', remaining_length);
+                class_length              = (second_null != NULL) ? (size_t)(second_null - class_string) : remaining_length;
+            }
+
+            if (reply->type == runtime->atoms.utf8_string) {
+                cstring_copy_sanitized_utf8(new_application_id, sizeof(new_application_id), class_string, class_length);
+            } else {
+                cstring_copy_utf8_or_latin1(new_application_id, sizeof(new_application_id), class_string, class_length);
+            }
+
+            new_has_application_id = (new_application_id[0] != '\0');
         }
-
-        size_t copy_length = MIN(class_length, sizeof(window->application_id) - 1);
-        memcpy(window->application_id, class_string, copy_length);
-        window->application_id[copy_length] = '\0';
-        window->has_application_id          = (window->application_id[0] != '\0');
     }
 
     free(reply);
+
+    bool changed = (new_has_application_id && !previous_has_application_id) ||
+                   (strcmp(previous_application_id, new_application_id) != 0);
+
+    memcpy(window->application_id, new_application_id, sizeof(window->application_id));
+    window->has_application_id = new_has_application_id;
+
+    return changed;
 }
 
-static void xwayland_read_title_property(Xwayland_Runtime_State *runtime, Xwayland_Window *window) {
-    bool found_utf8 = false;
-    xwayland_read_string_property(runtime, window->window_id, runtime->atoms.net_wm_name, window->title, sizeof(window->title), &found_utf8);
+static bool xwayland_read_title_property(Xwayland_Runtime_State *runtime, Xwayland_Window *window) {
+    bool previous_has_title = window->has_title;
+    char previous_title[sizeof(window->title)];
+    memcpy(previous_title, window->title, sizeof(previous_title));
 
-    if (found_utf8) {
-        window->has_title = (window->title[0] != '\0');
-        return;
+    char new_title[sizeof(window->title)] = { 0 };
+    bool new_has_title                    = false;
+    bool utf8_exists                      = false;
+    bool utf8_query_succeeded             = xwayland_read_string_property(runtime, window->window_id, runtime->atoms.net_wm_name, new_title, sizeof(new_title), &utf8_exists);
+
+    if (utf8_query_succeeded && utf8_exists) {
+        new_has_title = true;
+    } else {
+        bool legacy_exists          = false;
+        bool legacy_query_succeeded = xwayland_read_string_property(runtime, window->window_id, runtime->atoms.wm_name, new_title, sizeof(new_title), &legacy_exists);
+
+        if (!utf8_query_succeeded && !legacy_query_succeeded) {
+            return false;
+        }
+
+        if (legacy_query_succeeded && legacy_exists) {
+            new_has_title = true;
+        } else {
+            new_has_title = false;
+            new_title[0]  = '\0';
+        }
     }
 
-    bool found_legacy = false;
-    xwayland_read_string_property(runtime, window->window_id, runtime->atoms.wm_name, window->title, sizeof(window->title), &found_legacy);
+    bool changed = (new_has_title && !previous_has_title) ||
+                   (strcmp(previous_title, new_title) != 0);
 
-    if (found_legacy) {
-        window->has_title = (window->title[0] != '\0');
-    }
+    memcpy(window->title, new_title, sizeof(window->title));
+    window->has_title = new_has_title;
+
+    return changed;
 }
 
 static void xwayland_read_wm_protocols_property(Xwayland_Runtime_State *runtime, Xwayland_Window *window) {
@@ -938,15 +990,11 @@ static void xwayland_handle_property_notify(Xwayland_Runtime_State *runtime, con
     if (window == NULL) return;
 
     if (event->atom == runtime->atoms.net_wm_name || event->atom == runtime->atoms.wm_name) {
-        xwayland_read_title_property(runtime, window);
-
-        if (window->managed_window != NULL && window->managed_window->mapped) {
+        if (xwayland_read_title_property(runtime, window) && window->managed_window != NULL && window->managed_window->mapped) {
             wayland_foreign_toplevel_notify_title_changed(window->managed_window);
         }
     } else if (event->atom == runtime->atoms.wm_class) {
-        xwayland_read_wm_class_property(runtime, window);
-
-        if (window->managed_window != NULL && window->managed_window->mapped) {
+        if (xwayland_read_wm_class_property(runtime, window) && window->managed_window != NULL && window->managed_window->mapped) {
             wayland_foreign_toplevel_notify_application_id_changed(window->managed_window);
         }
     } else if (event->atom == runtime->atoms.wm_protocols) {

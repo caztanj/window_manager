@@ -319,6 +319,8 @@ static void wayland_xdg_toplevel_handle_unmap(Wayland_Xdg_Toplevel *toplevel) {
 
     toplevel->title[0]                  = '\0';
     toplevel->application_id[0]         = '\0';
+    toplevel->has_title                 = false;
+    toplevel->has_application_id        = false;
     toplevel->minimum_width             = 0;
     toplevel->minimum_height            = 0;
     toplevel->maximum_width             = 0;
@@ -1259,10 +1261,17 @@ static void wayland_xdg_toplevel_set_title_request(struct wl_client *client, str
     UNUSED(client);
 
     Wayland_Xdg_Toplevel *toplevel = wl_resource_get_user_data(resource);
-    snprintf(toplevel->title, sizeof(toplevel->title), "%s", (title != NULL) ? title : "");
+    const char *safe_title         = (title != NULL) ? title : "";
+    char sanitized_title[sizeof(toplevel->title)];
+
+    cstring_copy_sanitized_utf8(sanitized_title, sizeof(sanitized_title), safe_title, strlen(safe_title));
+
+    bool changed = (!toplevel->has_title || strcmp(toplevel->title, sanitized_title) != 0);
+
+    memcpy(toplevel->title, sanitized_title, sizeof(toplevel->title));
     toplevel->has_title = true;
 
-    if (toplevel->window != NULL && toplevel->window->mapped) {
+    if (changed && toplevel->window != NULL && toplevel->window->mapped) {
         wayland_foreign_toplevel_notify_title_changed(toplevel->window);
     }
 }
@@ -1270,11 +1279,18 @@ static void wayland_xdg_toplevel_set_title_request(struct wl_client *client, str
 static void wayland_xdg_toplevel_set_app_id_request(struct wl_client *client, struct wl_resource *resource, const char *application_id) {
     UNUSED(client);
 
-    Wayland_Xdg_Toplevel *toplevel = wl_resource_get_user_data(resource);
-    snprintf(toplevel->application_id, sizeof(toplevel->application_id), "%s", (application_id != NULL) ? application_id : "");
+    Wayland_Xdg_Toplevel *toplevel      = wl_resource_get_user_data(resource);
+    const char *safe_application_id     = (application_id != NULL) ? application_id : "";
+    char sanitized_application_id[sizeof(toplevel->application_id)];
+
+    cstring_copy_sanitized_utf8(sanitized_application_id, sizeof(sanitized_application_id), safe_application_id, strlen(safe_application_id));
+
+    bool changed = (!toplevel->has_application_id || strcmp(toplevel->application_id, sanitized_application_id) != 0);
+
+    memcpy(toplevel->application_id, sanitized_application_id, sizeof(toplevel->application_id));
     toplevel->has_application_id = true;
 
-    if (toplevel->window != NULL && toplevel->window->mapped) {
+    if (changed && toplevel->window != NULL && toplevel->window->mapped) {
         wayland_foreign_toplevel_notify_application_id_changed(toplevel->window);
     }
 }
