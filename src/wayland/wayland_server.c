@@ -73,6 +73,7 @@ bool wayland_server_initialize(void) {
     wl_list_init(&wayland_state->security_context_listeners);
     wl_list_init(&wayland_state->security_context_clients);
     wl_list_init(&wayland_state->transient_seats);
+    wl_list_init(&wayland_state->toplevel_drags);
     wl_list_init(&wayland_state->output_clients);
     wl_list_init(&wayland_state->data_devices);
     wl_list_init(&wayland_state->data_sources);
@@ -200,6 +201,11 @@ bool wayland_server_initialize(void) {
         return false;
     }
 
+    if (!wayland_toplevel_drag_initialize()) {
+        fprintf(stderr, "Error: failed to initialize xdg_toplevel_drag_manager_v1\n");
+        return false;
+    }
+
     if (!wayland_xwayland_shell_initialize()) {
         fprintf(stderr, "Error: failed to initialize xwayland_shell_v1\n");
         return false;
@@ -238,6 +244,7 @@ void wayland_server_shutdown(void) {
     wayland_dmabuf_shutdown();
     xwayland_shutdown();
     wayland_xwayland_shell_shutdown();
+    wayland_toplevel_drag_shutdown();
     wayland_transient_seat_shutdown();
     wayland_security_context_shutdown();
     wayland_image_copy_capture_shutdown();

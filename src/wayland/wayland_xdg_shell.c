@@ -314,6 +314,7 @@ static void wayland_xdg_toplevel_handle_unmap(Wayland_Xdg_Toplevel *toplevel) {
         input_cancel_interactive_grab();
     }
 
+    wayland_toplevel_drag_handle_toplevel_destroyed(toplevel);
     wayland_xdg_toplevel_reparent_children(toplevel, toplevel->parent);
     wayland_xdg_toplevel_set_parent_internal(toplevel, NULL);
 
@@ -945,7 +946,10 @@ void wayland_xdg_surface_handle_commit(Wayland_Xdg_Surface *xdg_surface) {
 
             Output *output = backend_get_primary_output();
 
-            if (output != NULL) {
+            if (toplevel->active_drag != NULL && wayland_toplevel_drag_is_active(toplevel->active_drag)) {
+                toplevel->window->mode             = WINDOW_MODE_FLOATING;
+                toplevel->window->logical_geometry = (Rectangle_Integer) { 0, 0, 0, 0 };
+            } else if (output != NULL) {
                 if (toplevel->requested_fullscreen) {
                     Output *target_output               = (toplevel->requested_fullscreen_output != NULL) ? toplevel->requested_fullscreen_output : output;
                     toplevel->window->mode              = WINDOW_MODE_FULLSCREEN;
@@ -1193,6 +1197,7 @@ static void wayland_xdg_toplevel_destroy_handler(struct wl_resource *resource) {
         toplevel->decoration_resource = NULL;
     }
 
+    wayland_toplevel_drag_handle_toplevel_destroyed(toplevel);
     wayland_xdg_toplevel_reparent_children(toplevel, toplevel->parent);
     wayland_xdg_toplevel_set_parent_internal(toplevel, NULL);
 

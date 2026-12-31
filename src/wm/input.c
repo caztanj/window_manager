@@ -422,14 +422,37 @@ static Wayland_Surface *input_find_surface_in_tree(Wayland_Surface *surface, flo
     return NULL;
 }
 
+static bool input_popup_belongs_to_window(const Wayland_Xdg_Popup *popup, const Managed_Window *target_window) {
+    if (popup == NULL || target_window == NULL) return false;
+
+    const Wayland_Xdg_Surface *current = popup->parent_xdg_surface;
+    int depth                          = 0;
+
+    while (current != NULL && depth < 32) {
+        if (current->toplevel != NULL) {
+            return current->toplevel->window == target_window;
+        }
+
+        if (current->popup == NULL) break;
+
+        current = current->popup->parent_xdg_surface;
+        depth += 1;
+    }
+
+    return false;
+}
+
 static Wayland_Surface *input_find_surface_in_windows_with_mode(Window_Mode mode, float64 x, float64 y, float64 *output_surface_x, float64 *output_surface_y, Managed_Window **output_window) {
-    int workspace_index = window_state->active_workspace_index;
-    Output *output      = backend_get_primary_output();
+    int workspace_index         = window_state->active_workspace_index;
+    Output *output              = backend_get_primary_output();
+    Managed_Window *drag_window = wayland_seat_drag_is_active() ? wayland_toplevel_drag_get_active_window() : NULL;
 
     for (int i = window_state->windows.count - 1; i >= 0; i--) {
         Managed_Window *window = window_state->windows.data[i];
 
         if (!window->mapped || window->workspace_index != workspace_index || window->mode != mode || window->surface == NULL) continue;
+
+        if (window == drag_window) continue;
 
         if (!rectangle_integer_contains_point(window->logical_geometry, (int)x, (int)y)) continue;
 
@@ -471,11 +494,13 @@ static Wayland_Surface *input_find_surface_at(float64 x, float64 y, float64 *out
 
     if (override_hit != NULL) return override_hit;
 
-    Wayland_Xdg_Popup *popup = NULL;
+    Wayland_Xdg_Popup *popup    = NULL;
+    Managed_Window *drag_window = wayland_seat_drag_is_active() ? wayland_toplevel_drag_get_active_window() : NULL;
 
     wl_list_for_each_reverse(popup, &wayland_state->xdg_popups, link) {
         if (!popup->mapped || popup->xdg_surface == NULL || popup->xdg_surface->surface == NULL) continue;
         if (!wayland_xdg_popup_is_on_active_workspace(popup)) continue;
+        if (drag_window != NULL && input_popup_belongs_to_window(popup, drag_window)) continue;
 
         Rectangle_Integer global_geometry = { 0 };
 
@@ -660,6 +685,10 @@ static void input_update_pointer_position_internal(u32 time_milliseconds) {
         }
     }
 
+    if (wayland_seat_drag_is_active()) {
+        wayland_toplevel_drag_handle_motion(input_state->pointer_x, input_state->pointer_y);
+    }
+
     float64 surface_x        = 0.0;
     float64 surface_y        = 0.0;
     Managed_Window *window   = NULL;
@@ -806,6 +835,10 @@ void window_manager_handle_pointer_button(u32 time_milliseconds, u32 button_code
             window_switch_workspace(clicked_workspace);
             return;
         }
+    }
+
+    if (wayland_seat_drag_is_active()) {
+        wayland_toplevel_drag_handle_motion(input_state->pointer_x, input_state->pointer_y);
     }
 
     float64 surface_x        = 0.0;
@@ -1365,6 +1398,8 @@ void window_manager_handle_tablet_tool_event(Wayland_Tablet *tablet, Wayland_Tab
 
     if (wayland_seat_drag_is_active()) {
         if (frame_event->has_position) {
+            wayland_toplevel_drag_handle_motion(tool->global_x, tool->global_y);
+
             float64 drag_surface_x   = 0.0;
             float64 drag_surface_y   = 0.0;
             Wayland_Surface *surface = input_find_surface_at(tool->global_x, tool->global_y, &drag_surface_x, &drag_surface_y, NULL);

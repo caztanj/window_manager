@@ -189,6 +189,17 @@ void wayland_seat_bind_for_transient_seat(struct wl_client *client, Wayland_Tran
 void wayland_transient_seat_set_capabilities(Wayland_Transient_Seat *transient_seat, u32 capabilities);
 bool wayland_transient_seat_initialize(void);
 void wayland_transient_seat_shutdown(void);
+bool wayland_toplevel_drag_is_active(const Wayland_Xdg_Toplevel_Drag *drag);
+Managed_Window *wayland_toplevel_drag_get_active_window(void);
+void wayland_toplevel_drag_handle_drag_started(Wayland_Data_Source *source);
+void wayland_toplevel_drag_handle_motion(float64 pointer_x, float64 pointer_y);
+void wayland_toplevel_drag_handle_drag_ended(Wayland_Data_Source *source, bool drop_accepted);
+void wayland_toplevel_drag_handle_data_source_destroyed(Wayland_Data_Source *source);
+void wayland_toplevel_drag_handle_window_mapped(Managed_Window *window);
+void wayland_toplevel_drag_handle_window_unmapped(Managed_Window *window);
+void wayland_toplevel_drag_handle_toplevel_destroyed(Wayland_Xdg_Toplevel *toplevel);
+bool wayland_toplevel_drag_initialize(void);
+void wayland_toplevel_drag_shutdown(void);
 bool xwayland_initialize(void);
 void xwayland_shutdown(void);
 const char *xwayland_get_display_name(void);
@@ -246,6 +257,7 @@ bool launcher_update_scroll_animation(float64 delta_seconds);
 #include "wayland/wayland_image_copy_capture.c"
 #include "wayland/wayland_security_context.c"
 #include "wayland/wayland_transient_seat.c"
+#include "wayland/wayland_toplevel_drag.c"
 #include "wayland/wayland_xwayland_shell.c"
 #include "wayland/wayland_xwayland.c"
 #include "wayland/wayland_server.c"

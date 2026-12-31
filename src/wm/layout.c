@@ -81,8 +81,11 @@ void layout_arrange_workspace(Output *output, int workspace_index) {
             window_clamp_floating_size(window, floating.width, floating.height, &floating.width, &floating.height);
             floating.width  = clamp_integer(floating.width, 64, work_area.width);
             floating.height = clamp_integer(floating.height, 64, work_area.height);
-            floating.x      = clamp_integer(floating.x, work_area.x, work_area.x + work_area.width - floating.width);
-            floating.y      = clamp_integer(floating.y, work_area.y, work_area.y + work_area.height - floating.height);
+
+            if (window != wayland_toplevel_drag_get_active_window()) {
+                floating.x = clamp_integer(floating.x, work_area.x, work_area.x + work_area.width - floating.width);
+                floating.y = clamp_integer(floating.y, work_area.y, work_area.y + work_area.height - floating.height);
+            }
 
             window->saved_floating_geometry = floating;
             layout_apply_window_geometry(window, floating);

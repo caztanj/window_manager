@@ -457,6 +457,7 @@ void window_map(Managed_Window *window) {
     }
 
     window->mapped = true;
+    wayland_toplevel_drag_handle_window_mapped(window);
 
     Output *output = backend_get_primary_output();
 
@@ -485,6 +486,7 @@ void window_unmap(Managed_Window *window) {
     if (window == NULL || !window->mapped) return;
 
     window->mapped = false;
+    wayland_toplevel_drag_handle_window_unmapped(window);
     wayland_foreign_toplevel_notify_closed(window);
     wayland_image_capture_source_handle_window_closed(window);
 

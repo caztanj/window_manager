@@ -27,6 +27,7 @@
 #include "xwayland-shell-v1-server-protocol.h"
 #include "security-context-v1-server-protocol.h"
 #include "ext-transient-seat-v1-server-protocol.h"
+#include "xdg-toplevel-drag-v1-server-protocol.h"
 
 #define MAXIMUM_DMABUF_PLANES 4
 #define MAXIMUM_PENDING_XDG_CONFIGURES 64
@@ -458,12 +459,15 @@ struct wayland_xdg_surface {
     Wayland_Xdg_Popup *popup;
 };
 
+typedef struct wayland_xdg_toplevel_drag Wayland_Xdg_Toplevel_Drag;
+
 struct wayland_xdg_toplevel {
     struct wl_list link;
     struct wl_resource *resource;
     struct wl_resource *decoration_resource;
     Wayland_Xdg_Surface *xdg_surface;
     Managed_Window *window;
+    Wayland_Xdg_Toplevel_Drag *active_drag;
 
     Wayland_Xdg_Toplevel *parent;
     struct wl_list children;
@@ -963,7 +967,22 @@ typedef struct wayland_data_source {
     u32 dnd_actions;
     bool actions_set;
     bool used_for_drag;
+    bool used_for_selection;
+    bool used_for_toplevel_drag;
+    Wayland_Xdg_Toplevel_Drag *toplevel_drag;
+    struct wl_resource *toplevel_drag_manager_resource;
 } Wayland_Data_Source;
+
+struct wayland_xdg_toplevel_drag {
+    struct wl_list link;
+    struct wl_resource *resource;
+    Wayland_Data_Source *data_source;
+    Wayland_Xdg_Toplevel *attached_toplevel;
+    int x_offset;
+    int y_offset;
+    bool started;
+    bool ended;
+};
 
 typedef struct wayland_data_device {
     struct wl_list link;
@@ -1070,6 +1089,7 @@ struct wayland_state {
     struct wl_global *xwayland_shell_global;
     struct wl_global *security_context_manager_global;
     struct wl_global *transient_seat_manager_global;
+    struct wl_global *xdg_toplevel_drag_manager_global;
     struct wl_global *seat_global;
     struct wl_global *data_device_manager_global;
 
@@ -1109,6 +1129,7 @@ struct wayland_state {
     struct wl_list security_context_listeners;
     struct wl_list security_context_clients;
     struct wl_list transient_seats;
+    struct wl_list toplevel_drags;
     struct wl_list output_clients;
     struct wl_list data_devices;
     struct wl_list data_sources;

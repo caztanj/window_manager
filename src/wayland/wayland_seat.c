@@ -748,6 +748,8 @@ static void wayland_data_source_destroy_handler(struct wl_resource *resource) {
         wayland_seat_cancel_drag();
     }
 
+    wayland_toplevel_drag_handle_data_source_destroyed(source);
+
     for (int i = 0; i < source->mime_types.count; i++) {
         string_free(&source->mime_types.data[i]);
     }
@@ -872,6 +874,7 @@ void wayland_seat_drag_handle_drop(void) {
             wl_data_source_send_dnd_drop_performed(source->resource);
         }
 
+        wayland_toplevel_drag_handle_drag_ended(source, true);
         return;
     }
 
@@ -890,6 +893,7 @@ void wayland_seat_drag_handle_drop(void) {
         wl_data_source_send_cancelled(source->resource);
     }
 
+    wayland_toplevel_drag_handle_drag_ended(source, false);
     wayland_state->drag_offer  = NULL;
     wayland_state->drag_source = NULL;
 }
@@ -908,6 +912,8 @@ void wayland_seat_cancel_drag(void) {
     if (source != NULL && source->resource != NULL) {
         wl_data_source_send_cancelled(source->resource);
     }
+
+    wayland_toplevel_drag_handle_drag_ended(source, false);
 }
 
 void wayland_seat_cancel_drag_for_surface(Wayland_Surface *surface) {
@@ -981,6 +987,7 @@ static void wayland_data_device_start_drag_request(struct wl_client *client, str
     wayland_state->drag_focus  = NULL;
     wayland_state->drag_offer  = NULL;
 
+    wayland_toplevel_drag_handle_drag_started(source);
     wayland_seat_update_pointer_focus(NULL, 0.0, 0.0);
 }
 
@@ -1010,6 +1017,20 @@ static void wayland_data_device_set_selection_request(struct wl_client *client, 
 
     Wayland_Data_Source *previous = wayland_state->selection_source;
     Wayland_Data_Source *next     = (source_resource != NULL) ? wl_resource_get_user_data(source_resource) : NULL;
+
+    if (next != NULL && next->used_for_toplevel_drag) {
+        if (next->toplevel_drag_manager_resource != NULL) {
+            wl_resource_post_error(next->toplevel_drag_manager_resource, XDG_TOPLEVEL_DRAG_MANAGER_V1_ERROR_INVALID_SOURCE, "data_source already used for toplevel drag");
+        } else {
+            wl_client_post_implementation_error(client, "data_source already used for toplevel drag");
+        }
+
+        return;
+    }
+
+    if (next != NULL) {
+        next->used_for_selection = true;
+    }
 
     if (previous != NULL && previous != next && previous->resource != NULL) {
         wl_data_source_send_cancelled(previous->resource);

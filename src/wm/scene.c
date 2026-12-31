@@ -253,7 +253,9 @@ void input_get_pointer_position(float32 *output_x, float32 *output_y);
 Wayland_Tablet_Tool *input_get_active_cursor_tablet_tool(void);
 
 void scene_emit_cursor(Scene_Command_Buffer *buffer, float32 cursor_x, float32 cursor_y) {
-    if (wayland_state->drag_active && scene_surface_has_content(wayland_state->drag_icon)) {
+    if (wayland_state->drag_active &&
+        wayland_toplevel_drag_get_active_window() == NULL &&
+        scene_surface_has_content(wayland_state->drag_icon)) {
         scene_emit_surface_tree(buffer, wayland_state->drag_icon, cursor_x, cursor_y, 0.9f);
     }
 
