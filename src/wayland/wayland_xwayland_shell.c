@@ -1,20 +1,10 @@
 static struct wl_client *xwayland_shell_allowed_client = NULL;
 static bool xwayland_shell_restrict_to_client          = false;
 
-static bool wayland_xwayland_shell_client_is_allowed(const struct wl_client *client) {
+bool wayland_xwayland_shell_client_is_allowed(const struct wl_client *client) {
     if (!xwayland_shell_restrict_to_client) return true;
 
     return client != NULL && client == xwayland_shell_allowed_client;
-}
-
-static bool wayland_xwayland_shell_global_filter(const struct wl_client *client, const struct wl_global *global, void *user_data) {
-    Wayland_State *state = user_data;
-
-    if (state != NULL && global == state->xwayland_shell_global) {
-        return wayland_xwayland_shell_client_is_allowed(client);
-    }
-
-    return true;
 }
 
 void wayland_xwayland_shell_set_allowed_client(struct wl_client *client) {
@@ -203,8 +193,6 @@ bool wayland_xwayland_shell_initialize(void) {
 
     xwayland_shell_allowed_client     = NULL;
     xwayland_shell_restrict_to_client = false;
-
-    wl_display_set_global_filter(wayland_state->display, wayland_xwayland_shell_global_filter, wayland_state);
 
     wayland_state->xwayland_shell_global = wl_global_create(wayland_state->display,
                                                             &xwayland_shell_v1_interface,

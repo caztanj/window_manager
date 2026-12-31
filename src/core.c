@@ -178,7 +178,12 @@ bool wayland_seat_pointer_serial_is_valid_for_client(struct wl_client *client, u
 bool wayland_tablet_tool_apply_cursor_shape(struct wl_client *client, Wayland_Tablet_Tool *tool, u32 serial, u32 shape);
 bool wayland_xwayland_surface_handle_commit(Wayland_Surface *surface, Wayland_Surface_State *state);
 void wayland_xwayland_surface_handle_surface_destroy(Wayland_Surface *surface);
+bool wayland_xwayland_shell_client_is_allowed(const struct wl_client *client);
 void wayland_xwayland_shell_set_allowed_client(struct wl_client *client);
+const Wayland_Security_Context_Client *wayland_security_context_lookup_client(const struct wl_client *client);
+bool wayland_security_context_client_is_sandboxed(const struct wl_client *client);
+bool wayland_security_context_initialize(void);
+void wayland_security_context_shutdown(void);
 bool xwayland_initialize(void);
 void xwayland_shutdown(void);
 const char *xwayland_get_display_name(void);
@@ -234,6 +239,7 @@ bool launcher_update_scroll_animation(float64 delta_seconds);
 #include "wayland/wayland_foreign_toplevel.c"
 #include "wayland/wayland_image_capture_source.c"
 #include "wayland/wayland_image_copy_capture.c"
+#include "wayland/wayland_security_context.c"
 #include "wayland/wayland_xwayland_shell.c"
 #include "wayland/wayland_xwayland.c"
 #include "wayland/wayland_server.c"

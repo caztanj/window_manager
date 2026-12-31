@@ -1,3 +1,28 @@
+static bool wayland_server_global_filter(const struct wl_client *client, const struct wl_global *global, void *user_data) {
+    Wayland_State *state = user_data;
+
+    if (state == NULL || global == NULL) return true;
+
+    if (global == state->xwayland_shell_global) {
+        return !wayland_security_context_client_is_sandboxed(client) &&
+               wayland_xwayland_shell_client_is_allowed(client);
+    }
+
+    if (wayland_security_context_client_is_sandboxed(client)) {
+        if (global == state->security_context_manager_global ||
+            global == state->session_lock_manager_global ||
+            global == state->foreign_toplevel_list_global ||
+            global == state->output_image_capture_source_manager_global ||
+            global == state->foreign_toplevel_image_capture_source_manager_global ||
+            global == state->image_copy_capture_manager_global ||
+            global == state->drm_lease_device_global) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
 static int wayland_clock_timer_callback(void *user_data) {
     UNUSED(user_data);
 
@@ -44,6 +69,8 @@ bool wayland_server_initialize(void) {
     wl_list_init(&wayland_state->image_copy_capture_frames);
     wl_list_init(&wayland_state->xwayland_surfaces);
     wl_list_init(&wayland_state->xwayland_windows);
+    wl_list_init(&wayland_state->security_context_listeners);
+    wl_list_init(&wayland_state->security_context_clients);
     wl_list_init(&wayland_state->output_clients);
     wl_list_init(&wayland_state->data_devices);
     wl_list_init(&wayland_state->data_sources);
@@ -63,6 +90,7 @@ bool wayland_server_initialize(void) {
     }
 
     wayland_state->event_loop = wl_display_get_event_loop(wayland_state->display);
+    wl_display_set_global_filter(wayland_state->display, wayland_server_global_filter, wayland_state);
 
     const char *socket_name = wl_display_add_socket_auto(wayland_state->display);
 
@@ -160,6 +188,11 @@ bool wayland_server_initialize(void) {
         return false;
     }
 
+    if (!wayland_security_context_initialize()) {
+        fprintf(stderr, "Error: failed to initialize wp_security_context_manager_v1\n");
+        return false;
+    }
+
     if (!wayland_xwayland_shell_initialize()) {
         fprintf(stderr, "Error: failed to initialize xwayland_shell_v1\n");
         return false;
@@ -198,6 +231,7 @@ void wayland_server_shutdown(void) {
     wayland_dmabuf_shutdown();
     xwayland_shutdown();
     wayland_xwayland_shell_shutdown();
+    wayland_security_context_shutdown();
     wayland_image_copy_capture_shutdown();
     wayland_image_capture_source_shutdown();
     wayland_foreign_toplevel_shutdown();

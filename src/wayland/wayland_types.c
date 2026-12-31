@@ -25,6 +25,7 @@
 #include "ext-image-copy-capture-v1-server-protocol.h"
 #include "tearing-control-v1-server-protocol.h"
 #include "xwayland-shell-v1-server-protocol.h"
+#include "security-context-v1-server-protocol.h"
 
 #define MAXIMUM_DMABUF_PLANES 4
 #define MAXIMUM_PENDING_XDG_CONFIGURES 64
@@ -970,6 +971,45 @@ typedef struct wayland_data_offer {
     u32 chosen_action;
 } Wayland_Data_Offer;
 
+typedef struct wayland_security_context {
+    struct wl_resource *resource;
+    int listen_file_descriptor;
+    int close_file_descriptor;
+    char sandbox_engine[256];
+    char application_id[256];
+    char instance_id[256];
+    bool has_sandbox_engine;
+    bool has_application_id;
+    bool has_instance_id;
+    bool committed;
+} Wayland_Security_Context;
+
+typedef struct wayland_security_context_listener {
+    struct wl_list link;
+    int listen_file_descriptor;
+    int close_file_descriptor;
+    struct wl_event_source *listen_event_source;
+    struct wl_event_source *close_event_source;
+    char sandbox_engine[256];
+    char application_id[256];
+    char instance_id[256];
+    bool has_sandbox_engine;
+    bool has_application_id;
+    bool has_instance_id;
+} Wayland_Security_Context_Listener;
+
+typedef struct wayland_security_context_client {
+    struct wl_list link;
+    struct wl_client *client;
+    struct wl_listener destroy_listener;
+    char sandbox_engine[256];
+    char application_id[256];
+    char instance_id[256];
+    bool has_sandbox_engine;
+    bool has_application_id;
+    bool has_instance_id;
+} Wayland_Security_Context_Client;
+
 struct wayland_state {
     struct wl_display *display;
     struct wl_event_loop *event_loop;
@@ -999,6 +1039,7 @@ struct wayland_state {
     struct wl_global *foreign_toplevel_image_capture_source_manager_global;
     struct wl_global *image_copy_capture_manager_global;
     struct wl_global *xwayland_shell_global;
+    struct wl_global *security_context_manager_global;
     struct wl_global *seat_global;
     struct wl_global *data_device_manager_global;
 
@@ -1035,6 +1076,8 @@ struct wayland_state {
     struct wl_list image_copy_capture_frames;
     struct wl_list xwayland_surfaces;
     struct wl_list xwayland_windows;
+    struct wl_list security_context_listeners;
+    struct wl_list security_context_clients;
     struct wl_list output_clients;
     struct wl_list data_devices;
     struct wl_list data_sources;
